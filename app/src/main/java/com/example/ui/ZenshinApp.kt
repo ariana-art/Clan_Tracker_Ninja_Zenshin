@@ -94,6 +94,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.viewmodel.ZenshinViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -112,19 +113,56 @@ private enum class AppTab(
 
 @Composable
 fun ZenshinAppRoot() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val isFirebaseReady = remember(context) {
+        try {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                true
+            } else {
+                FirebaseApp.initializeApp(context) != null
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    if (!isFirebaseReady) {
+        LiveStandaloneZenshinApp()
+        return
+    }
+
+    var currentUser by remember {
+        mutableStateOf(
+            try {
+                Firebase.auth.currentUser
+            } catch (_: Exception) {
+                null
+            }
+        )
+    }
 
     DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+        val auth = try {
+            Firebase.auth
+        } catch (_: Exception) {
+            return@DisposableEffect onDispose {}
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        val listener = FirebaseAuth.AuthStateListener { updatedAuth ->
+            currentUser = updatedAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        AuthScreen(onAuthSuccess = {
+            currentUser = try {
+                Firebase.auth.currentUser
+            } catch (_: Exception) {
+                null
+            }
+        })
     } else {
         key(user.uid) {
             AuthenticatedZenshinApp(
@@ -142,7 +180,9 @@ private fun AuthenticatedZenshinApp(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     val viewModel: ZenshinViewModel = viewModel(
         key = currentUserId,
