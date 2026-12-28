@@ -83,13 +83,18 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppTimeZone
+import com.example.data.DailySnapshotRecord
 import com.example.data.LiveClanEntry
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
+import com.example.ui.components.DailySnapshotArchiveCard
+import com.example.ui.components.DailySnapshotDetailSheet
+import com.example.ui.components.LiveMovementTickerCard
 import com.example.ui.components.MemberMovementErrorCard
 import com.example.ui.components.MemberMovementHeaderAndControls
 import com.example.ui.components.MemberMovementLoadingCard
 import com.example.ui.components.MemberMovementRowCard
+import com.example.ui.components.RealtimeStatusStrip
 import com.example.ui.screens.LiveClanMembersSheet
 import com.example.ui.screens.LiveRankingScreen
 import com.example.ui.theme.AmberGold
@@ -140,9 +145,16 @@ fun LiveStandaloneZenshinApp() {
     val liveMembersDetail by viewModel.liveMembersDetail.collectAsStateWithLifecycle()
     val isSyncingLive by viewModel.isSyncingLive.collectAsStateWithLifecycle()
     val isSyncingMembers by viewModel.isSyncingMembers.collectAsStateWithLifecycle()
+    val autoSyncEnabled by viewModel.autoSyncEnabled.collectAsStateWithLifecycle()
+    val lastSyncMs by viewModel.lastSyncMs.collectAsStateWithLifecycle()
+    val localSnapshots by viewModel.localSnapshots.collectAsStateWithLifecycle()
+    val dailySnapshots by viewModel.filteredDailySnapshots.collectAsStateWithLifecycle()
+    val movementEvents by viewModel.filteredMovementEvents.collectAsStateWithLifecycle()
+    val recentMemberDeltas by viewModel.recentMemberDeltas.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(StandaloneTab.DASHBOARD) }
     var inspectingClan by remember { mutableStateOf<LiveClanEntry?>(null) }
+    var inspectingDailySnapshot by remember { mutableStateOf<DailySnapshotRecord?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -465,6 +477,18 @@ fun LiveStandaloneZenshinApp() {
                                         }
                                     }
 
+                                    item(key = "standalone_realtime_strip") {
+                                        RealtimeStatusStrip(
+                                            autoSyncEnabled = autoSyncEnabled,
+                                            lastSyncMs = lastSyncMs,
+                                            activeTimeZone = activeTimeZone,
+                                            savedDaysCount = dailySnapshots.size,
+                                            savedSnapshotsCount = localSnapshots.count { it.clanId == config.trackedClanId },
+                                            onToggleAutoSync = viewModel::toggleAutoSync,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                    }
+
                                     item(key = "standalone_controls") {
                                         MemberMovementHeaderAndControls(
                                             movement = movement,
@@ -475,6 +499,14 @@ fun LiveStandaloneZenshinApp() {
                                             onTimeWindowChange = viewModel::setTimeWindow,
                                             onSortModeChange = viewModel::setMemberSortMode,
                                             onRefreshMembers = { viewModel.syncLiveMembersNow(silent = false) }
+                                        )
+                                    }
+
+                                    item(key = "standalone_live_ticker") {
+                                        LiveMovementTickerCard(
+                                            events = movementEvents,
+                                            activeTimeZone = activeTimeZone,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
 
@@ -498,10 +530,21 @@ fun LiveStandaloneZenshinApp() {
                                                     item = item,
                                                     window = selectedWindow,
                                                     maxAbsDelta = maxAbsDelta,
+                                                    recentDelta = recentMemberDeltas[item.member.name.lowercase()],
                                                     modifier = Modifier.padding(horizontal = 16.dp)
                                                 )
                                             }
                                         }
+                                    }
+
+                                    item(key = "standalone_daily_archive") {
+                                        DailySnapshotArchiveCard(
+                                            dailySnapshots = dailySnapshots,
+                                            activeTimeZone = activeTimeZone,
+                                            onSelectSnapshot = { inspectingDailySnapshot = it },
+                                            onDeleteSnapshot = viewModel::deleteDailySnapshot,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
                                     }
                                 }
                             }
@@ -590,6 +633,14 @@ fun LiveStandaloneZenshinApp() {
                                         }
                                     }
                                 }
+                                item(key = "st_daily_archive") {
+                                    DailySnapshotArchiveCard(
+                                        dailySnapshots = dailySnapshots,
+                                        activeTimeZone = activeTimeZone,
+                                        onSelectSnapshot = { inspectingDailySnapshot = it },
+                                        onDeleteSnapshot = viewModel::deleteDailySnapshot
+                                    )
+                                }
                                 item(key = "st_cloud_note") {
                                     Surface(
                                         shape = RoundedCornerShape(18.dp),
@@ -609,7 +660,7 @@ fun LiveStandaloneZenshinApp() {
                                             )
                                             Spacer(modifier = Modifier.width(10.dp))
                                             Text(
-                                                text = "Mode Live Langsung aktif karena APK ini dibangun tanpa file konfigurasi Firebase (google-services.json). Semua data member & ranking tetap diambil langsung dari ninjazenshin.online secara real-time, dan riwayat snapshot pergerakan tersimpan selama aplikasi dibuka.",
+                                                text = "Mode Live Langsung aktif. Data member & ranking diambil otomatis tiap 3 detik langsung dari ninjazenshin.online, dan semua snapshot harian serta riwayat pergerakan tersimpan permanen di memori internal HP.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = TextSecondary
                                             )
@@ -640,6 +691,15 @@ fun LiveStandaloneZenshinApp() {
                 viewModel.clearClanMembersDetail()
                 selectedTab = StandaloneTab.DASHBOARD
             }
+        )
+    }
+
+    val dailyRecord = inspectingDailySnapshot
+    if (dailyRecord != null) {
+        DailySnapshotDetailSheet(
+            record = dailyRecord,
+            activeTimeZone = activeTimeZone,
+            onDismiss = { inspectingDailySnapshot = null }
         )
     }
 }

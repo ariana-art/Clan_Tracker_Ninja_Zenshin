@@ -169,9 +169,12 @@ object ZenshinFormatters {
     private val idLocale = Locale.forLanguageTag("id-ID")
 
     fun todayDateKey(tz: AppTimeZone = AppTimeZone.INDONESIA): String =
+        dateKeyFromEpoch(System.currentTimeMillis(), tz)
+
+    fun dateKeyFromEpoch(epochMs: Long, tz: AppTimeZone = AppTimeZone.INDONESIA): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = tz.toTimeZone()
-        }.format(Date())
+        }.format(Date(epochMs))
 
     fun currentHourSlot(tz: AppTimeZone = AppTimeZone.INDONESIA): Int =
         Calendar.getInstance(tz.toTimeZone()).get(Calendar.HOUR_OF_DAY)

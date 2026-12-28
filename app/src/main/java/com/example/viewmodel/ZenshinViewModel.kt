@@ -6,15 +6,18 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppTimeZone
 import com.example.data.ClanConfig
 import com.example.data.ClanMember
+import com.example.data.DailySnapshotRecord
 import com.example.data.EventTag
 import com.example.data.HourlyLog
 import com.example.data.LiveClanDetail
 import com.example.data.LiveClanEntry
-import com.example.data.LiveMemberEntry
 import com.example.data.LiveRankingSnapshot
+import com.example.data.LocalMemberSnapshot
+import com.example.data.LocalSnapshotStore
 import com.example.data.MemberRole
 import com.example.data.MemberSnapshot
 import com.example.data.NinjaZenshinApi
+import com.example.data.PlayerMovementEvent
 import com.example.data.TimeWindow
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 data class DailySummary(
@@ -68,7 +72,7 @@ enum class MemberSortMode(val label: String) {
 }
 
 data class MemberMovementItem(
-    val member: LiveMemberEntry,
+    val member: com.example.data.LiveMemberEntry,
     val delta: Long,
     val hasBaseline: Boolean,
     val rank: Int
@@ -90,7 +94,8 @@ data class MemberMovementSummary(
 class ZenshinViewModel(
     private val repository: ZenshinRepository,
     private val currentUserId: String,
-    private val liveApi: NinjaZenshinApi = NinjaZenshinApi()
+    private val liveApi: NinjaZenshinApi = NinjaZenshinApi(),
+    private val localStore: LocalSnapshotStore? = null
 ) : ViewModel() {
 
     private val _selectedDateKey = MutableStateFlow(ZenshinFormatters.todayDateKey(AppTimeZone.INDONESIA))
@@ -104,6 +109,24 @@ class ZenshinViewModel(
 
     private val _memberSortMode = MutableStateFlow(MemberSortMode.MOVEMENT)
     val memberSortMode: StateFlow<MemberSortMode> = _memberSortMode.asStateFlow()
+
+    private val _autoSyncEnabled = MutableStateFlow(true)
+    val autoSyncEnabled: StateFlow<Boolean> = _autoSyncEnabled.asStateFlow()
+
+    private val _lastSyncMs = MutableStateFlow(0L)
+    val lastSyncMs: StateFlow<Long> = _lastSyncMs.asStateFlow()
+
+    private val _localSnapshots = MutableStateFlow<List<LocalMemberSnapshot>>(emptyList())
+    val localSnapshots: StateFlow<List<LocalMemberSnapshot>> = _localSnapshots.asStateFlow()
+
+    private val _dailySnapshots = MutableStateFlow<List<DailySnapshotRecord>>(emptyList())
+    val dailySnapshots: StateFlow<List<DailySnapshotRecord>> = _dailySnapshots.asStateFlow()
+
+    private val _movementEvents = MutableStateFlow<List<PlayerMovementEvent>>(emptyList())
+    val movementEvents: StateFlow<List<PlayerMovementEvent>> = _movementEvents.asStateFlow()
+
+    private val _recentMemberDeltas = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val recentMemberDeltas: StateFlow<Map<String, Long>> = _recentMemberDeltas.asStateFlow()
 
     private val _historyFilterTag = MutableStateFlow<EventTag?>(null)
     val historyFilterTag: StateFlow<EventTag?> = _historyFilterTag.asStateFlow()
@@ -135,11 +158,16 @@ class ZenshinViewModel(
     private val _countdown = MutableStateFlow(computeCountdown(AppTimeZone.INDONESIA))
     val countdown: StateFlow<HourCountdown> = _countdown.asStateFlow()
 
+    private val isFetchingMembers = AtomicBoolean(false)
     private var lastAutoSyncHour: Int = ZenshinFormatters.currentHourSlot(AppTimeZone.INDONESIA)
     private var lastObservedTimeZone: AppTimeZone = AppTimeZone.INDONESIA
     private var lastObservedClanId: String = ClanConfig.DEFAULT_CLAN_ID
-    private var lastMemberPollMs: Long = 0L
+    private var lastRankingPollMs: Long = 0L
     private val lastSnapshotSavedMsByClan = mutableMapOf<String, Long>()
+    private val lastLocalSnapshotSavedMsByClan = mutableMapOf<String, Long>()
+    private val lastDailySaveMsByClan = mutableMapOf<String, Long>()
+    private val previousDetailByClan = mutableMapOf<String, LiveClanDetail>()
+    private val recentDeltaTimestamps = mutableMapOf<String, Pair<Long, Long>>()
 
     val configState: StateFlow<UiState<ClanConfig>> = repository.observeClanConfig(currentUserId)
         .map<ClanConfig?, UiState<ClanConfig>> { config ->
@@ -238,13 +266,50 @@ class ZenshinViewModel(
         initialValue = null
     )
 
+    val filteredDailySnapshots: StateFlow<List<DailySnapshotRecord>> = combine(
+        _dailySnapshots,
+        configState
+    ) { all, cfgUi ->
+        val clanId = (cfgUi as? UiState.Success)?.data?.trackedClanId?.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
+            ?: ClanConfig.DEFAULT_CLAN_ID
+        all.filter { it.clanId == clanId }.sortedByDescending { it.dateKey }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList()
+    )
+
+    val filteredMovementEvents: StateFlow<List<PlayerMovementEvent>> = combine(
+        _movementEvents,
+        configState
+    ) { all, cfgUi ->
+        val clanId = (cfgUi as? UiState.Success)?.data?.trackedClanId?.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
+            ?: ClanConfig.DEFAULT_CLAN_ID
+        all.filter { it.clanId == clanId }.sortedByDescending { it.timestampMs }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList()
+    )
+
+    private val mergedSnapshotsFlow = combine(
+        memberSnapshotsState,
+        _localSnapshots
+    ) { cloudUi, localList ->
+        val cloud = (cloudUi as? UiState.Success)?.data.orEmpty()
+        val local = localList.map { it.toMemberSnapshot() }
+        (cloud + local)
+            .sortedBy { it.capturedAtMs }
+            .distinctBy { "${it.clanId}_${it.capturedAtMs / 10_000L}" }
+    }
+
     val memberMovementSummary: StateFlow<MemberMovementSummary> = combine(
         liveTrackedMembers,
-        memberSnapshotsState,
+        mergedSnapshotsFlow,
         selectedTimeWindow,
         memberSortMode,
         configState
-    ) { membersUi, snapsUi, window, sortMode, cfgUi ->
+    ) { membersUi, mergedSnaps, window, sortMode, cfgUi ->
         val cfg = (cfgUi as? UiState.Success)?.data ?: ClanConfig()
         val detail = (membersUi as? UiState.Success)?.data
         val clanId = detail?.clanId?.ifBlank { cfg.trackedClanId }
@@ -254,7 +319,7 @@ class ZenshinViewModel(
 
         val currentEntries = detail?.members.orEmpty()
         val currentCapturedAtMs = detail?.fetchedAtMillis ?: 0L
-        val allSnaps = (snapsUi as? UiState.Success)?.data.orEmpty()
+        val allSnaps = mergedSnaps
             .filter { it.clanId == clanId }
             .sortedBy { it.capturedAtMs }
 
@@ -439,8 +504,35 @@ class ZenshinViewModel(
     )
 
     init {
+        // Hydrate phone-memory snapshots immediately
+        if (localStore != null) {
+            viewModelScope.launch {
+                val savedSnaps = localStore.loadMemberSnapshots()
+                val savedDaily = localStore.loadDailySnapshots()
+                val savedEvents = localStore.loadMovementEvents()
+                _localSnapshots.value = savedSnaps
+                _dailySnapshots.value = savedDaily
+                _movementEvents.value = savedEvents
+                val latestSaved = savedSnaps.lastOrNull { it.clanId == lastObservedClanId }
+                if (latestSaved != null && _liveTrackedMembers.value !is UiState.Success) {
+                    val restored = LiveClanDetail(
+                        clanId = latestSaved.clanId,
+                        name = latestSaved.clanName,
+                        reputation = latestSaved.totalRep,
+                        todayRep = latestSaved.todayRep,
+                        members = latestSaved.members,
+                        fetchedAtMillis = latestSaved.capturedAtMs
+                    )
+                    _liveTrackedMembers.value = UiState.Success(restored)
+                    previousDetailByClan[lastObservedClanId] = restored
+                    _lastSyncMs.value = latestSaved.capturedAtMs
+                    lastLocalSnapshotSavedMsByClan[lastObservedClanId] = latestSaved.capturedAtMs
+                }
+            }
+        }
+
         refreshLiveRankings(showToast = false)
-        lastMemberPollMs = System.currentTimeMillis()
+        lastRankingPollMs = System.currentTimeMillis()
         syncLiveMembersNow(silent = true, forceSnapshotSave = false)
 
         // Sync tracked clan or timezone changes from Firestore config
@@ -461,29 +553,61 @@ class ZenshinViewModel(
                 val newClanId = cfg.trackedClanId.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
                 if (newClanId != lastObservedClanId) {
                     lastObservedClanId = newClanId
+                    recentDeltaTimestamps.clear()
+                    _recentMemberDeltas.value = emptyMap()
                     syncLiveMembersNow(silent = true, forceSnapshotSave = false, explicitClanId = newClanId)
                 }
             }
         }
 
-        // Tick countdown every second, poll live members every 5 minutes, and auto-record on hour rollover
+        // Countdown ticker (1s) + hour rollover auto-record + expired highlight cleanup
         viewModelScope.launch {
             while (true) {
                 val tz = activeTimeZone.value
                 val tick = computeCountdown(tz)
                 _countdown.value = tick
+                pruneExpiredRecentDeltas(System.currentTimeMillis())
                 if (tick.currentHour != lastAutoSyncHour) {
                     lastAutoSyncHour = tick.currentHour
                     syncAndRecordCurrentHour(silent = true)
                 }
-                val now = System.currentTimeMillis()
-                if (now - lastMemberPollMs >= MEMBER_POLL_INTERVAL_MS) {
-                    lastMemberPollMs = now
-                    syncLiveMembersNow(silent = true, forceSnapshotSave = false)
-                    refreshLiveRankings(showToast = false)
-                }
                 delay(1000L)
             }
+        }
+
+        // Real-time 3-second polling loop (member JSON every 3s, top-100 ranking every 30s)
+        viewModelScope.launch {
+            while (true) {
+                delay(REALTIME_POLL_MS)
+                if (_autoSyncEnabled.value) {
+                    syncLiveMembersNow(silent = true, forceSnapshotSave = false, isAutoPoll = true)
+                    val now = System.currentTimeMillis()
+                    if (now - lastRankingPollMs >= RANKING_POLL_MS) {
+                        lastRankingPollMs = now
+                        refreshLiveRankings(showToast = false)
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleAutoSync() {
+        val next = !_autoSyncEnabled.value
+        _autoSyncEnabled.value = next
+        _events.tryEmit(
+            if (next) "Auto-sinkron real-time 3 detik diaktifkan."
+            else "Auto-sinkron real-time dijeda."
+        )
+        if (next) {
+            syncLiveMembersNow(silent = true)
+        }
+    }
+
+    fun deleteDailySnapshot(record: DailySnapshotRecord) {
+        val store = localStore ?: return
+        viewModelScope.launch {
+            _dailySnapshots.value = store.deleteDailySnapshot(record.clanId, record.dateKey)
+            _events.tryEmit("Arsip ${record.dateKey} dihapus dari memori HP.")
         }
     }
 
@@ -536,6 +660,7 @@ class ZenshinViewModel(
             _isSyncingLive.value = false
             result.onSuccess { snapshot ->
                 _liveRankingState.value = UiState.Success(snapshot)
+                lastRankingPollMs = System.currentTimeMillis()
                 if (showToast) {
                     _events.tryEmit("Data live diperbarui (${snapshot.clans.size} clan · ${snapshot.seasonName}).")
                 }
@@ -555,57 +680,106 @@ class ZenshinViewModel(
     fun syncLiveMembersNow(
         silent: Boolean = false,
         forceSnapshotSave: Boolean = false,
-        explicitClanId: String? = null
+        explicitClanId: String? = null,
+        isAutoPoll: Boolean = false
     ) {
+        if (!forceSnapshotSave && !isFetchingMembers.compareAndSet(false, true)) return
+        if (forceSnapshotSave) isFetchingMembers.set(true)
+
         viewModelScope.launch {
-            _isSyncingMembers.value = true
-            val cfg = (configState.value as? UiState.Success)?.data ?: ClanConfig()
-            val targetId = explicitClanId
-                ?: liveTrackedClan.value?.clanId
-                ?: cfg.trackedClanId.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
+            try {
+                if (!isAutoPoll) _isSyncingMembers.value = true
+                val cfg = (configState.value as? UiState.Success)?.data ?: ClanConfig()
+                val targetId = explicitClanId
+                    ?: liveTrackedClan.value?.clanId
+                    ?: cfg.trackedClanId.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
 
-            if (_liveTrackedMembers.value !is UiState.Success) {
-                _liveTrackedMembers.value = UiState.Loading
-            }
-
-            val result = liveApi.fetchClanMembers(targetId)
-            _isSyncingMembers.value = false
-
-            result.onSuccess { detail ->
-                _liveTrackedMembers.value = UiState.Success(detail)
-                lastMemberPollMs = System.currentTimeMillis()
-
-                val latestInMemory = lastSnapshotSavedMsByClan[detail.clanId]
-                val latestInStore = (memberSnapshotsState.value as? UiState.Success)?.data
-                    ?.filter { it.clanId == detail.clanId }
-                    ?.maxOfOrNull { it.capturedAtMs }
-                val latestSavedMs = listOfNotNull(latestInMemory, latestInStore).maxOrNull()
-                val shouldSave = forceSnapshotSave ||
-                    latestSavedMs == null ||
-                    (detail.fetchedAtMillis - latestSavedMs) >= SNAPSHOT_MIN_INTERVAL_MS
-
-                if (shouldSave) {
-                    repository.saveMemberSnapshot(currentUserId, detail)
-                        .onSuccess {
-                            lastSnapshotSavedMsByClan[detail.clanId] = detail.fetchedAtMillis
-                        }
-                        .onFailure { err ->
-                            Log.w(TAG, "Gagal menyimpan snapshot member", err)
-                        }
-                }
-
-                if (!silent) {
-                    _events.tryEmit("Pergerakan ${detail.members.size} member ${detail.name} diperbarui.")
-                }
-            }.onFailure { err ->
                 if (_liveTrackedMembers.value !is UiState.Success) {
-                    _liveTrackedMembers.value = UiState.Error(
-                        err.message ?: "Gagal mengambil daftar member live."
-                    )
+                    _liveTrackedMembers.value = UiState.Loading
                 }
-                if (!silent) {
-                    _events.tryEmit(err.message ?: "Gagal memuat data member live.")
+
+                val result = liveApi.fetchClanMembers(targetId)
+                result.onSuccess { detail ->
+                    val prev = previousDetailByClan[detail.clanId]
+                    previousDetailByClan[detail.clanId] = detail
+                    _liveTrackedMembers.value = UiState.Success(detail)
+                    _lastSyncMs.value = detail.fetchedAtMillis
+
+                    // Detect real-time player movements
+                    val newMovements = if (prev != null && prev.clanId == detail.clanId) {
+                        detectMovements(prev, detail)
+                    } else emptyList()
+
+                    if (newMovements.isNotEmpty()) {
+                        newMovements.forEach { ev ->
+                            recentDeltaTimestamps[ev.memberName.lowercase()] = ev.delta to detail.fetchedAtMillis
+                        }
+                        pruneExpiredRecentDeltas(detail.fetchedAtMillis)
+                        if (localStore != null) {
+                            _movementEvents.value = localStore.appendMovementEvents(newMovements)
+                        }
+                    }
+
+                    // Persist rolling & daily snapshots directly to phone memory
+                    if (localStore != null) {
+                        val lastLocalMs = lastLocalSnapshotSavedMsByClan[detail.clanId]
+                        val shouldSaveLocal = forceSnapshotSave ||
+                            lastLocalMs == null ||
+                            (newMovements.isNotEmpty() && detail.fetchedAtMillis - lastLocalMs >= MIN_LOCAL_CHANGE_MS) ||
+                            (detail.fetchedAtMillis - lastLocalMs >= LOCAL_HEARTBEAT_MS)
+                        if (shouldSaveLocal) {
+                            _localSnapshots.value = localStore.saveMemberSnapshot(detail)
+                            lastLocalSnapshotSavedMsByClan[detail.clanId] = detail.fetchedAtMillis
+                        }
+
+                        val lastDailyMs = lastDailySaveMsByClan[detail.clanId]
+                        val shouldSaveDaily = forceSnapshotSave ||
+                            lastDailyMs == null ||
+                            (newMovements.isNotEmpty() && detail.fetchedAtMillis - lastDailyMs >= MIN_DAILY_CHANGE_MS) ||
+                            (detail.fetchedAtMillis - lastDailyMs >= DAILY_HEARTBEAT_MS)
+                        if (shouldSaveDaily) {
+                            _dailySnapshots.value = localStore.upsertDailySnapshot(detail, activeTimeZone.value)
+                            lastDailySaveMsByClan[detail.clanId] = detail.fetchedAtMillis
+                        }
+                    }
+
+                    // Keep Firestore snapshot writes throttled (>= 5 min) to protect cloud quota
+                    val latestInMemory = lastSnapshotSavedMsByClan[detail.clanId]
+                    val latestInStore = (memberSnapshotsState.value as? UiState.Success)?.data
+                        ?.filter { it.clanId == detail.clanId }
+                        ?.maxOfOrNull { it.capturedAtMs }
+                    val latestSavedMs = listOfNotNull(latestInMemory, latestInStore).maxOrNull()
+                    val shouldSaveCloud = forceSnapshotSave ||
+                        latestSavedMs == null ||
+                        (detail.fetchedAtMillis - latestSavedMs) >= CLOUD_SNAPSHOT_MIN_INTERVAL_MS
+
+                    if (shouldSaveCloud) {
+                        repository.saveMemberSnapshot(currentUserId, detail)
+                            .onSuccess {
+                                lastSnapshotSavedMsByClan[detail.clanId] = detail.fetchedAtMillis
+                            }
+                            .onFailure { err ->
+                                Log.w(TAG, "Gagal menyimpan snapshot member", err)
+                            }
+                    }
+
+                    if (!silent) {
+                        val clock = ZenshinFormatters.formatClock(detail.fetchedAtMillis, activeTimeZone.value, includeSeconds = true)
+                        _events.tryEmit("Pergerakan ${detail.members.size} member ${detail.name} diperbarui ($clock).")
+                    }
+                }.onFailure { err ->
+                    if (_liveTrackedMembers.value !is UiState.Success) {
+                        _liveTrackedMembers.value = UiState.Error(
+                            err.message ?: "Gagal mengambil daftar member live."
+                        )
+                    }
+                    if (!silent) {
+                        _events.tryEmit(err.message ?: "Gagal memuat data member live.")
+                    }
                 }
+            } finally {
+                _isSyncingMembers.value = false
+                isFetchingMembers.set(false)
             }
         }
     }
@@ -703,6 +877,8 @@ class ZenshinViewModel(
             )
             saveCfg.onSuccess {
                 lastObservedClanId = entry.clanId
+                recentDeltaTimestamps.clear()
+                _recentMemberDeltas.value = emptyMap()
                 if (alsoRecordNow) {
                     val today = ZenshinFormatters.todayDateKey(tz)
                     val hour = ZenshinFormatters.currentHourSlot(tz)
@@ -717,7 +893,7 @@ class ZenshinViewModel(
                     _selectedDateKey.value = today
                 }
                 syncLiveMembersNow(silent = true, forceSnapshotSave = true, explicitClanId = entry.clanId)
-                _events.tryEmit("Sekarang memantau ${entry.name} (#${entry.rank}) setiap jam.")
+                _events.tryEmit("Sekarang memantau ${entry.name} (#${entry.rank}) real-time 3 detik.")
             }.onFailure { err ->
                 _events.tryEmit(err.message ?: "Gagal memilih clan.")
             }
@@ -981,6 +1157,40 @@ class ZenshinViewModel(
         }
     }
 
+    private fun detectMovements(prev: LiveClanDetail, current: LiveClanDetail): List<PlayerMovementEvent> {
+        val prevByName = prev.members.associateBy { it.name.trim().lowercase() }
+        return current.members.mapNotNull { m ->
+            val old = prevByName[m.name.trim().lowercase()] ?: return@mapNotNull null
+            val delta = m.rep - old.rep
+            if (delta == 0L) null
+            else PlayerMovementEvent(
+                id = "${current.clanId}_${m.name}_${current.fetchedAtMillis}",
+                timestampMs = current.fetchedAtMillis,
+                clanId = current.clanId,
+                memberName = m.name,
+                previousRep = old.rep,
+                newRep = m.rep,
+                delta = delta,
+                level = m.level,
+                todayWins = m.todayWins
+            )
+        }
+    }
+
+    private fun pruneExpiredRecentDeltas(nowMs: Long) {
+        val before = recentDeltaTimestamps.size
+        val iterator = recentDeltaTimestamps.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.second > RECENT_DELTA_TTL_MS) {
+                iterator.remove()
+            }
+        }
+        if (before != recentDeltaTimestamps.size || _recentMemberDeltas.value.size != recentDeltaTimestamps.size) {
+            _recentMemberDeltas.value = recentDeltaTimestamps.mapValues { it.value.first }
+        }
+    }
+
     private fun findTrackedClan(snapshot: LiveRankingSnapshot, cfg: ClanConfig): LiveClanEntry? =
         snapshot.clans.firstOrNull { cfg.trackedClanId.isNotBlank() && it.clanId == cfg.trackedClanId }
             ?: snapshot.clans.firstOrNull { it.name.equals(cfg.clanName, ignoreCase = true) }
@@ -1035,7 +1245,13 @@ class ZenshinViewModel(
     private companion object {
         const val TAG = "ZenshinVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
-        const val MEMBER_POLL_INTERVAL_MS = 5L * 60L * 1000L
-        const val SNAPSHOT_MIN_INTERVAL_MS = 4L * 60L * 1000L
+        const val REALTIME_POLL_MS = 3_000L
+        const val RANKING_POLL_MS = 30_000L
+        const val MIN_LOCAL_CHANGE_MS = 15_000L
+        const val LOCAL_HEARTBEAT_MS = 5L * 60L * 1000L
+        const val MIN_DAILY_CHANGE_MS = 10_000L
+        const val DAILY_HEARTBEAT_MS = 60_000L
+        const val RECENT_DELTA_TTL_MS = 60_000L
+        const val CLOUD_SNAPSHOT_MIN_INTERVAL_MS = 5L * 60L * 1000L
     }
 }

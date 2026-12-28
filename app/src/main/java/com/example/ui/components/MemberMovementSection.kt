@@ -302,7 +302,7 @@ fun MemberMovementHeaderAndControls(
                         "Menampilkan perolehan reputasi hari ini langsung dari ninjazenshin.online."
                     }
                     movement.baselineCapturedAtMs == null -> {
-                        "Belum ada snapshot pembanding tersimpan. Aplikasi otomatis merekam snapshot setiap 5 menit saat dibuka."
+                        "Belum ada snapshot pembanding tersimpan di memori HP. Sistem sinkron otomatis tiap 3 detik dan menyimpan riwayat harian ke perangkat."
                     }
                     movement.isExactWindowMatch -> {
                         "Dibandingkan dengan snapshot ${ZenshinFormatters.formatClockDate(movement.baselineCapturedAtMs, activeTimeZone)}."
@@ -397,6 +397,7 @@ fun MemberMovementRowCard(
     item: MemberMovementItem,
     window: TimeWindow,
     maxAbsDelta: Long,
+    recentDelta: Long? = null,
     modifier: Modifier = Modifier
 ) {
     val rankColor = when (item.rank) {
@@ -415,10 +416,15 @@ fun MemberMovementRowCard(
         (abs(item.delta).toFloat() / maxAbsDelta.toFloat()).coerceIn(0.04f, 1f)
     } else 0f
 
+    val justMoved = recentDelta != null && recentDelta != 0L
+    val borderColor = if (justMoved) {
+        if (recentDelta > 0L) JadePositive.copy(alpha = 0.7f) else CoralNegative.copy(alpha = 0.7f)
+    } else HairlineBorder
+
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = SlateSurface,
-        border = BorderStroke(1.dp, HairlineBorder),
+        color = if (justMoved) JadePositive.copy(alpha = 0.06f) else SlateSurface,
+        border = BorderStroke(if (justMoved) 1.5.dp else 1.dp, borderColor),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -446,13 +452,33 @@ fun MemberMovementRowCard(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.member.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = item.member.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (justMoved) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = (if (recentDelta > 0L) JadePositive else CoralNegative).copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = "LIVE ${ZenshinFormatters.formatSignedDelta(recentDelta)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (recentDelta > 0L) JadePositive else CoralNegative,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = buildString {

@@ -66,20 +66,25 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppTimeZone
 import com.example.data.ClanConfig
+import com.example.data.DailySnapshotRecord
 import com.example.data.HourlyLog
 import com.example.data.LiveClanDetail
 import com.example.data.LiveClanEntry
+import com.example.data.PlayerMovementEvent
 import com.example.data.TimeWindow
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
+import com.example.ui.components.DailySnapshotArchiveCard
 import com.example.ui.components.DeltaPill
 import com.example.ui.components.EventTagBadge
 import com.example.ui.components.HourSlotsStrip
 import com.example.ui.components.HourlyReputationChart
+import com.example.ui.components.LiveMovementTickerCard
 import com.example.ui.components.MemberMovementErrorCard
 import com.example.ui.components.MemberMovementHeaderAndControls
 import com.example.ui.components.MemberMovementLoadingCard
 import com.example.ui.components.MemberMovementRowCard
+import com.example.ui.components.RealtimeStatusStrip
 import com.example.ui.components.eventTagColor
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CoralNegative
@@ -132,6 +137,15 @@ fun DashboardScreen(
     onSyncLiveNow: () -> Unit,
     onEditConfig: () -> Unit,
     onDeleteLog: (HourlyLog) -> Unit,
+    autoSyncEnabled: Boolean = true,
+    lastSyncMs: Long = 0L,
+    localSnapshotsCount: Int = 0,
+    dailySnapshots: List<DailySnapshotRecord> = emptyList(),
+    movementEvents: List<PlayerMovementEvent> = emptyList(),
+    recentMemberDeltas: Map<String, Long> = emptyMap(),
+    onToggleAutoSync: () -> Unit = {},
+    onSelectDailySnapshot: (DailySnapshotRecord) -> Unit = {},
+    onDeleteDailySnapshot: ((DailySnapshotRecord) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isToday = summary.selectedDateKey == ZenshinFormatters.todayDateKey(activeTimeZone)
@@ -479,6 +493,19 @@ fun DashboardScreen(
             }
         }
 
+        // Real-time 3-second auto-sync status strip
+        item(key = "realtime_status_strip") {
+            RealtimeStatusStrip(
+                autoSyncEnabled = autoSyncEnabled,
+                lastSyncMs = lastSyncMs,
+                activeTimeZone = activeTimeZone,
+                savedDaysCount = dailySnapshots.size,
+                savedSnapshotsCount = localSnapshotsCount,
+                onToggleAutoSync = onToggleAutoSync,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
         // PRIMARY SECTION: Darkness Of Abyss Member Movement Tracker
         item(key = "member_movement_controls") {
             MemberMovementHeaderAndControls(
@@ -490,6 +517,14 @@ fun DashboardScreen(
                 onTimeWindowChange = onTimeWindowChange,
                 onSortModeChange = onMemberSortModeChange,
                 onRefreshMembers = onRefreshMembers
+            )
+        }
+
+        item(key = "live_movement_ticker") {
+            LiveMovementTickerCard(
+                events = movementEvents,
+                activeTimeZone = activeTimeZone,
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
 
@@ -536,11 +571,23 @@ fun DashboardScreen(
                             item = item,
                             window = selectedTimeWindow,
                             maxAbsDelta = maxAbsMemberDelta,
+                            recentDelta = recentMemberDeltas[item.member.name.lowercase()],
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
                 }
             }
+        }
+
+        // Daily On-Device Snapshot Archive
+        item(key = "daily_snapshot_archive") {
+            DailySnapshotArchiveCard(
+                dailySnapshots = dailySnapshots,
+                activeTimeZone = activeTimeZone,
+                onSelectSnapshot = onSelectDailySnapshot,
+                onDeleteSnapshot = onDeleteDailySnapshot,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
         // Date Switcher + 24-Hour Quick Strip

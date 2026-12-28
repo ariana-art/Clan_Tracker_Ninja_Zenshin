@@ -70,12 +70,15 @@ import com.example.auth.signOut
 import com.example.data.AppTimeZone
 import com.example.data.ClanConfig
 import com.example.data.ClanMember
+import com.example.data.DailySnapshotRecord
 import com.example.data.HourlyLog
 import com.example.data.LiveClanEntry
+import com.example.data.LocalSnapshotStore
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
 import com.example.data.ZenshinRepository
 import com.example.ui.components.ClanConfigSheet
+import com.example.ui.components.DailySnapshotDetailSheet
 import com.example.ui.components.HourlyLogSheet
 import com.example.ui.components.MemberSheet
 import com.example.ui.screens.AuthScreen
@@ -193,7 +196,11 @@ private fun AuthenticatedZenshinApp(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                ZenshinViewModel(ZenshinRepository(db), currentUserId)
+                ZenshinViewModel(
+                    repository = ZenshinRepository(db),
+                    currentUserId = currentUserId,
+                    localStore = LocalSnapshotStore(app.applicationContext)
+                )
             }
         }
     )
@@ -217,6 +224,12 @@ private fun AuthenticatedZenshinApp(
     val liveRankingState by viewModel.liveRankingState.collectAsStateWithLifecycle()
     val liveTrackedClan by viewModel.liveTrackedClan.collectAsStateWithLifecycle()
     val liveMembersDetail by viewModel.liveMembersDetail.collectAsStateWithLifecycle()
+    val autoSyncEnabled by viewModel.autoSyncEnabled.collectAsStateWithLifecycle()
+    val lastSyncMs by viewModel.lastSyncMs.collectAsStateWithLifecycle()
+    val localSnapshots by viewModel.localSnapshots.collectAsStateWithLifecycle()
+    val dailySnapshots by viewModel.filteredDailySnapshots.collectAsStateWithLifecycle()
+    val movementEvents by viewModel.filteredMovementEvents.collectAsStateWithLifecycle()
+    val recentMemberDeltas by viewModel.recentMemberDeltas.collectAsStateWithLifecycle()
 
     val config = (configState as? UiState.Success)?.data ?: ClanConfig()
     val allLogs = (logsState as? UiState.Success)?.data.orEmpty()
@@ -227,6 +240,7 @@ private fun AuthenticatedZenshinApp(
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.DASHBOARD) }
     var logSheetTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var inspectingLiveClan by remember { mutableStateOf<LiveClanEntry?>(null) }
+    var inspectingDailySnapshot by remember { mutableStateOf<DailySnapshotRecord?>(null) }
     var showConfigSheet by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<ClanMember?>(null) }
     var showMemberSheet by remember { mutableStateOf(false) }
@@ -391,7 +405,18 @@ private fun AuthenticatedZenshinApp(
                                 },
                                 onSyncLiveNow = { viewModel.syncAndRecordCurrentHour(silent = false) },
                                 onEditConfig = { showConfigSheet = true },
-                                onDeleteLog = { logToDelete = it }
+                                onDeleteLog = { logToDelete = it },
+                                autoSyncEnabled = autoSyncEnabled,
+                                lastSyncMs = lastSyncMs,
+                                localSnapshotsCount = localSnapshots.count {
+                                    it.clanId == (liveTrackedClan?.clanId ?: config.trackedClanId)
+                                },
+                                dailySnapshots = dailySnapshots,
+                                movementEvents = movementEvents,
+                                recentMemberDeltas = recentMemberDeltas,
+                                onToggleAutoSync = viewModel::toggleAutoSync,
+                                onSelectDailySnapshot = { inspectingDailySnapshot = it },
+                                onDeleteDailySnapshot = viewModel::deleteDailySnapshot
                             )
                             AppTab.RANKING -> LiveRankingScreen(
                                 rankingState = liveRankingState,
@@ -468,6 +493,15 @@ private fun AuthenticatedZenshinApp(
                 viewModel.clearClanMembersDetail()
                 selectedTab = AppTab.DASHBOARD
             }
+        )
+    }
+
+    val dailyRecord = inspectingDailySnapshot
+    if (dailyRecord != null) {
+        DailySnapshotDetailSheet(
+            record = dailyRecord,
+            activeTimeZone = activeTimeZone,
+            onDismiss = { inspectingDailySnapshot = null }
         )
     }
 
