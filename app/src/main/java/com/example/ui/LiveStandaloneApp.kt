@@ -95,6 +95,8 @@ import com.example.ui.components.MemberMovementHeaderAndControls
 import com.example.ui.components.MemberMovementLoadingCard
 import com.example.ui.components.MemberMovementRowCard
 import com.example.ui.components.RealtimeStatusStrip
+import com.example.ui.components.RivalAlertSettingsCard
+import com.example.ui.components.RivalMovementFeedCard
 import com.example.ui.screens.LiveClanMembersSheet
 import com.example.ui.screens.LiveRankingScreen
 import com.example.ui.theme.AmberGold
@@ -154,6 +156,9 @@ fun LiveStandaloneZenshinApp() {
     val snapshotDateKey by viewModel.snapshotDateKey.collectAsStateWithLifecycle()
     val availableTimeSlots by viewModel.availableTimeSlots.collectAsStateWithLifecycle()
     val selectedTimeSlot by viewModel.selectedTimeSlot.collectAsStateWithLifecycle()
+    val rivalEvents by viewModel.rivalEvents.collectAsStateWithLifecycle()
+    val rivalAlertEnabled by viewModel.rivalAlertEnabled.collectAsStateWithLifecycle()
+    val rivalAlertTopN by viewModel.rivalAlertTopN.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(StandaloneTab.DASHBOARD) }
     var inspectingClan by remember { mutableStateOf<LiveClanEntry?>(null) }
@@ -519,6 +524,17 @@ fun LiveStandaloneZenshinApp() {
                                         )
                                     }
 
+                                    item(key = "standalone_rival_feed") {
+                                        RivalMovementFeedCard(
+                                            events = rivalEvents,
+                                            activeTimeZone = activeTimeZone,
+                                            alertsEnabled = rivalAlertEnabled,
+                                            topNFilter = rivalAlertTopN,
+                                            onClearEvents = viewModel::clearRivalEvents,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                    }
+
                                     when (liveMembersState) {
                                         UiState.Loading -> item(key = "st_loading") {
                                             MemberMovementLoadingCard(modifier = Modifier.padding(horizontal = 16.dp))
@@ -641,6 +657,14 @@ fun LiveStandaloneZenshinApp() {
                                             }
                                         }
                                     }
+                                }
+                                item(key = "st_rival_settings") {
+                                    RivalAlertSettingsCard(
+                                        enabled = rivalAlertEnabled,
+                                        topNFilter = rivalAlertTopN,
+                                        onToggleEnabled = viewModel::setRivalAlertEnabled,
+                                        onTopNChange = viewModel::setRivalAlertTopN
+                                    )
                                 }
                                 item(key = "st_daily_archive") {
                                     DailySnapshotArchiveCard(

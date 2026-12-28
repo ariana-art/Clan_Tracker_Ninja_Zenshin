@@ -71,6 +71,7 @@ import com.example.data.HourlyLog
 import com.example.data.LiveClanDetail
 import com.example.data.LiveClanEntry
 import com.example.data.PlayerMovementEvent
+import com.example.data.RivalRepEvent
 import com.example.data.TimeRangeSlot
 import com.example.data.TimeWindow
 import com.example.data.UiState
@@ -86,6 +87,7 @@ import com.example.ui.components.MemberMovementHeaderAndControls
 import com.example.ui.components.MemberMovementLoadingCard
 import com.example.ui.components.MemberMovementRowCard
 import com.example.ui.components.RealtimeStatusStrip
+import com.example.ui.components.RivalMovementFeedCard
 import com.example.ui.components.eventTagColor
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CoralNegative
@@ -153,6 +155,10 @@ fun DashboardScreen(
     onTimeSlotSelected: (TimeRangeSlot?) -> Unit = {},
     onShiftSnapshotDate: (Int) -> Unit = {},
     onResetSnapshotDateToday: () -> Unit = {},
+    rivalEvents: List<RivalRepEvent> = emptyList(),
+    rivalAlertEnabled: Boolean = true,
+    rivalAlertTopN: Int = 100,
+    onClearRivalEvents: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isToday = summary.selectedDateKey == ZenshinFormatters.todayDateKey(activeTimeZone)
@@ -537,6 +543,17 @@ fun DashboardScreen(
             LiveMovementTickerCard(
                 events = movementEvents,
                 activeTimeZone = activeTimeZone,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        item(key = "rival_movement_feed") {
+            RivalMovementFeedCard(
+                events = rivalEvents,
+                activeTimeZone = activeTimeZone,
+                alertsEnabled = rivalAlertEnabled,
+                topNFilter = rivalAlertTopN,
+                onClearEvents = onClearRivalEvents,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }

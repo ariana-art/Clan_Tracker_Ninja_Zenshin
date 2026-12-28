@@ -199,7 +199,8 @@ private fun AuthenticatedZenshinApp(
                 ZenshinViewModel(
                     repository = ZenshinRepository(db),
                     currentUserId = currentUserId,
-                    localStore = LocalSnapshotStore(app.applicationContext)
+                    localStore = LocalSnapshotStore(app.applicationContext),
+                    appContext = app.applicationContext
                 )
             }
         }
@@ -233,6 +234,9 @@ private fun AuthenticatedZenshinApp(
     val snapshotDateKey by viewModel.snapshotDateKey.collectAsStateWithLifecycle()
     val availableTimeSlots by viewModel.availableTimeSlots.collectAsStateWithLifecycle()
     val selectedTimeSlot by viewModel.selectedTimeSlot.collectAsStateWithLifecycle()
+    val rivalEvents by viewModel.rivalEvents.collectAsStateWithLifecycle()
+    val rivalAlertEnabled by viewModel.rivalAlertEnabled.collectAsStateWithLifecycle()
+    val rivalAlertTopN by viewModel.rivalAlertTopN.collectAsStateWithLifecycle()
 
     val config = (configState as? UiState.Success)?.data ?: ClanConfig()
     val allLogs = (logsState as? UiState.Success)?.data.orEmpty()
@@ -425,7 +429,11 @@ private fun AuthenticatedZenshinApp(
                                 selectedTimeSlot = selectedTimeSlot,
                                 onTimeSlotSelected = viewModel::selectTimeSlot,
                                 onShiftSnapshotDate = viewModel::shiftSnapshotDate,
-                                onResetSnapshotDateToday = viewModel::resetSnapshotDateToday
+                                onResetSnapshotDateToday = viewModel::resetSnapshotDateToday,
+                                rivalEvents = rivalEvents,
+                                rivalAlertEnabled = rivalAlertEnabled,
+                                rivalAlertTopN = rivalAlertTopN,
+                                onClearRivalEvents = viewModel::clearRivalEvents
                             )
                             AppTab.RANKING -> LiveRankingScreen(
                                 rankingState = liveRankingState,
@@ -476,7 +484,11 @@ private fun AuthenticatedZenshinApp(
                                 },
                                 onSignOut = {
                                     signOut(credentialManager = credentialManager, scope = scope)
-                                }
+                                },
+                                rivalAlertEnabled = rivalAlertEnabled,
+                                rivalAlertTopN = rivalAlertTopN,
+                                onToggleRivalAlert = viewModel::setRivalAlertEnabled,
+                                onRivalTopNChange = viewModel::setRivalAlertTopN
                             )
                         }
                     }

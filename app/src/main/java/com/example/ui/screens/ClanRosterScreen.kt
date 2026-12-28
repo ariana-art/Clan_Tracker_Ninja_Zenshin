@@ -54,6 +54,7 @@ import com.example.data.ClanMember
 import com.example.data.MemberRole
 import com.example.data.ZenshinFormatters
 import com.example.ui.components.DeltaPill
+import com.example.ui.components.RivalAlertSettingsCard
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CoralNegative
 import com.example.ui.theme.CrimsonPrimary
@@ -85,6 +86,10 @@ fun ClanRosterScreen(
     onDeleteMember: (ClanMember) -> Unit,
     onQuickAddMemberRep: (ClanMember, Long) -> Unit,
     onSignOut: () -> Unit,
+    rivalAlertEnabled: Boolean = true,
+    rivalAlertTopN: Int = 100,
+    onToggleRivalAlert: (Boolean) -> Unit = {},
+    onRivalTopNChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -169,6 +174,17 @@ fun ClanRosterScreen(
                     )
                 }
             }
+        }
+
+        // Rival Clan Alert Settings Card
+        item(key = "rival_alert_settings_card") {
+            RivalAlertSettingsCard(
+                enabled = rivalAlertEnabled,
+                topNFilter = rivalAlertTopN,
+                onToggleEnabled = onToggleRivalAlert,
+                onTopNChange = onRivalTopNChange,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
         // Timezone Settings Card (Indonesia WIB / Singapura SGT)

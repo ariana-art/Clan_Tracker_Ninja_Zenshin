@@ -63,6 +63,17 @@ data class PlayerMovementEvent(
     val todayWins: Int
 )
 
+data class RivalRepEvent(
+    val id: String,
+    val timestampMs: Long,
+    val clanId: String,
+    val clanName: String,
+    val rank: Int,
+    val previousRep: Long,
+    val newRep: Long,
+    val delta: Long
+)
+
 class LocalSnapshotStore(context: Context) {
 
     private val storageDir = File(context.applicationContext.filesDir, DIR_NAME).apply {
@@ -71,6 +82,7 @@ class LocalSnapshotStore(context: Context) {
     private val memberSnapshotsFile = File(storageDir, FILE_MEMBER_SNAPSHOTS)
     private val dailySnapshotsFile = File(storageDir, FILE_DAILY_SNAPSHOTS)
     private val movementEventsFile = File(storageDir, FILE_MOVEMENT_EVENTS)
+    private val rivalEventsFile = File(storageDir, FILE_RIVAL_EVENTS)
     private val mutex = Mutex()
 
     suspend fun loadMemberSnapshots(): List<LocalMemberSnapshot> = withContext(Dispatchers.IO) {
@@ -88,6 +100,12 @@ class LocalSnapshotStore(context: Context) {
     suspend fun loadMovementEvents(): List<PlayerMovementEvent> = withContext(Dispatchers.IO) {
         mutex.withLock {
             readMovementEventsUnlocked()
+        }
+    }
+
+    suspend fun loadRivalEvents(): List<RivalRepEvent> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            readRivalEventsUnlocked()
         }
     }
 
@@ -186,6 +204,26 @@ class LocalSnapshotStore(context: Context) {
                 remaining
             }
         }
+
+    suspend fun appendRivalEvents(newEvents: List<RivalRepEvent>): List<RivalRepEvent> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readRivalEventsUnlocked()
+                val merged = (newEvents + existing)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestampMs }
+                    .take(MAX_RIVAL_EVENTS)
+                writeJsonAtomically(rivalEventsFile, encodeRivalEvents(merged))
+                merged
+            }
+        }
+
+    suspend fun clearRivalEvents(): List<RivalRepEvent> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (rivalEventsFile.exists()) rivalEventsFile.delete()
+            emptyList()
+        }
+    }
 
     private fun pruneMemberSnapshots(
         all: List<LocalMemberSnapshot>,
@@ -332,6 +370,30 @@ class LocalSnapshotStore(context: Context) {
         return arr.toString()
     }
 
+    private fun readRivalEventsUnlocked(): List<RivalRepEvent> {
+        if (!rivalEventsFile.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(rivalEventsFile.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        RivalRepEvent(
+                            id = obj.optString("id"),
+                            timestampMs = obj.optLong("timestampMs"),
+                            clanId = obj.optString("clanId"),
+                            clanName = obj.optString("clanName"),
+                            rank = obj.optInt("rank"),
+                            previousRep = obj.optLong("previousRep"),
+                            newRep = obj.optLong("newRep"),
+                            delta = obj.optLong("delta")
+                        )
+                    )
+                }
+            }.sortedByDescending { it.timestampMs }
+        }.getOrDefault(emptyList())
+    }
+
     private fun encodeMovementEvents(list: List<PlayerMovementEvent>): String {
         val arr = JSONArray()
         list.forEach { ev ->
@@ -346,6 +408,24 @@ class LocalSnapshotStore(context: Context) {
                     .put("delta", ev.delta)
                     .put("level", ev.level)
                     .put("todayWins", ev.todayWins)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun encodeRivalEvents(list: List<RivalRepEvent>): String {
+        val arr = JSONArray()
+        list.forEach { ev ->
+            arr.put(
+                JSONObject()
+                    .put("id", ev.id)
+                    .put("timestampMs", ev.timestampMs)
+                    .put("clanId", ev.clanId)
+                    .put("clanName", ev.clanName)
+                    .put("rank", ev.rank)
+                    .put("previousRep", ev.previousRep)
+                    .put("newRep", ev.newRep)
+                    .put("delta", ev.delta)
             )
         }
         return arr.toString()
@@ -398,8 +478,10 @@ class LocalSnapshotStore(context: Context) {
         private const val FILE_MEMBER_SNAPSHOTS = "member_snapshots.json"
         private const val FILE_DAILY_SNAPSHOTS = "daily_snapshots.json"
         private const val FILE_MOVEMENT_EVENTS = "movement_events.json"
+        private const val FILE_RIVAL_EVENTS = "rival_events.json"
         private const val MAX_TOTAL_MEMBER_SNAPSHOTS = 600
         private const val MAX_DAILY_RECORDS = 90
         private const val MAX_MOVEMENT_EVENTS = 120
+        private const val MAX_RIVAL_EVENTS = 80
     }
 }

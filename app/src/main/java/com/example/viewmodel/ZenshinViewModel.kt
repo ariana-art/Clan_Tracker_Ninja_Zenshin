@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,11 +19,13 @@ import com.example.data.MemberRole
 import com.example.data.MemberSnapshot
 import com.example.data.NinjaZenshinApi
 import com.example.data.PlayerMovementEvent
+import com.example.data.RivalRepEvent
 import com.example.data.TimeRangeSlot
 import com.example.data.TimeWindow
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
 import com.example.data.ZenshinRepository
+import com.example.notifications.RivalNotificationHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -98,7 +101,8 @@ class ZenshinViewModel(
     private val repository: ZenshinRepository,
     private val currentUserId: String,
     private val liveApi: NinjaZenshinApi = NinjaZenshinApi(),
-    private val localStore: LocalSnapshotStore? = null
+    private val localStore: LocalSnapshotStore? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val _selectedDateKey = MutableStateFlow(ZenshinFormatters.todayDateKey(AppTimeZone.INDONESIA))
@@ -137,6 +141,19 @@ class ZenshinViewModel(
     private val _recentMemberDeltas = MutableStateFlow<Map<String, Long>>(emptyMap())
     val recentMemberDeltas: StateFlow<Map<String, Long>> = _recentMemberDeltas.asStateFlow()
 
+    private val _rivalEvents = MutableStateFlow<List<RivalRepEvent>>(emptyList())
+    val rivalEvents: StateFlow<List<RivalRepEvent>> = _rivalEvents.asStateFlow()
+
+    private val _rivalAlertEnabled = MutableStateFlow(
+        appContext?.let { RivalNotificationHelper.isEnabled(it) } ?: true
+    )
+    val rivalAlertEnabled: StateFlow<Boolean> = _rivalAlertEnabled.asStateFlow()
+
+    private val _rivalAlertTopN = MutableStateFlow(
+        appContext?.let { RivalNotificationHelper.getTopNFilter(it) } ?: 100
+    )
+    val rivalAlertTopN: StateFlow<Int> = _rivalAlertTopN.asStateFlow()
+
     private val _historyFilterTag = MutableStateFlow<EventTag?>(null)
     val historyFilterTag: StateFlow<EventTag?> = _historyFilterTag.asStateFlow()
 
@@ -168,10 +185,12 @@ class ZenshinViewModel(
     val countdown: StateFlow<HourCountdown> = _countdown.asStateFlow()
 
     private val isFetchingMembers = AtomicBoolean(false)
+    private val isFetchingRankings = AtomicBoolean(false)
     private var lastAutoSyncHour: Int = ZenshinFormatters.currentHourSlot(AppTimeZone.INDONESIA)
     private var lastObservedTimeZone: AppTimeZone = AppTimeZone.INDONESIA
     private var lastObservedClanId: String = ClanConfig.DEFAULT_CLAN_ID
     private var lastRankingPollMs: Long = 0L
+    private var previousRankingByClanId = mutableMapOf<String, LiveClanEntry>()
     private val lastSnapshotSavedMsByClan = mutableMapOf<String, Long>()
     private val lastLocalSnapshotSavedMsByClan = mutableMapOf<String, Long>()
     private val lastDailySaveMsByClan = mutableMapOf<String, Long>()
@@ -463,9 +482,12 @@ class ZenshinViewModel(
                 val savedSnaps = localStore.loadMemberSnapshots()
                 val savedDaily = localStore.loadDailySnapshots()
                 val savedEvents = localStore.loadMovementEvents()
+                val savedRivals = localStore.loadRivalEvents()
                 _localSnapshots.value = savedSnaps
                 _dailySnapshots.value = savedDaily
                 _movementEvents.value = savedEvents
+                _rivalEvents.value = savedRivals
+                appContext?.let { RivalNotificationHelper.ensureChannel(it) }
                 val latestSaved = savedSnaps.lastOrNull { it.clanId == lastObservedClanId }
                 if (latestSaved != null && _liveTrackedMembers.value !is UiState.Success) {
                     val restored = LiveClanDetail(
@@ -623,28 +645,112 @@ class ZenshinViewModel(
         }
     }
 
-    fun refreshLiveRankings(showToast: Boolean = true) {
+    fun setRivalAlertEnabled(enabled: Boolean) {
+        _rivalAlertEnabled.value = enabled
+        appContext?.let { RivalNotificationHelper.setEnabled(it, enabled) }
+        _events.tryEmit(
+            if (enabled) "Notifikasi tim lawan diaktifkan."
+            else "Notifikasi tim lawan dimatikan."
+        )
+    }
+
+    fun setRivalAlertTopN(topN: Int) {
+        _rivalAlertTopN.value = topN
+        appContext?.let { RivalNotificationHelper.setTopNFilter(it, topN) }
+        val label = if (topN >= 100) "Semua Top 100" else "Top $topN"
+        _events.tryEmit("Filter notifikasi lawan: $label.")
+    }
+
+    fun clearRivalEvents() {
+        val store = localStore ?: return
         viewModelScope.launch {
-            _isSyncingLive.value = true
-            if (_liveRankingState.value !is UiState.Success) {
-                _liveRankingState.value = UiState.Loading
-            }
-            val result = liveApi.fetchClanRankings()
-            _isSyncingLive.value = false
-            result.onSuccess { snapshot ->
-                _liveRankingState.value = UiState.Success(snapshot)
-                lastRankingPollMs = System.currentTimeMillis()
-                if (showToast) {
-                    _events.tryEmit("Data live diperbarui (${snapshot.clans.size} clan · ${snapshot.seasonName}).")
-                }
-            }.onFailure { err ->
+            _rivalEvents.value = store.clearRivalEvents()
+            _events.tryEmit("Riwayat aktivitas tim lawan dibersihkan.")
+        }
+    }
+
+    fun refreshLiveRankings(showToast: Boolean = true) {
+        if (!isFetchingRankings.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                _isSyncingLive.value = true
                 if (_liveRankingState.value !is UiState.Success) {
-                    _liveRankingState.value = UiState.Error(
-                        err.message ?: "Gagal mengambil data dari ninjazenshin.online."
+                    _liveRankingState.value = UiState.Loading
+                }
+                val result = liveApi.fetchClanRankings()
+                result.onSuccess { snapshot ->
+                    _liveRankingState.value = UiState.Success(snapshot)
+                    lastRankingPollMs = System.currentTimeMillis()
+                    handleRivalRankingUpdate(snapshot)
+                    if (showToast) {
+                        _events.tryEmit("Data live diperbarui (${snapshot.clans.size} clan · ${snapshot.seasonName}).")
+                    }
+                }.onFailure { err ->
+                    if (_liveRankingState.value !is UiState.Success) {
+                        _liveRankingState.value = UiState.Error(
+                            err.message ?: "Gagal mengambil data dari ninjazenshin.online."
+                        )
+                    }
+                    if (showToast) {
+                        _events.tryEmit(err.message ?: "Gagal sinkron data live.")
+                    }
+                }
+            } finally {
+                _isSyncingLive.value = false
+                isFetchingRankings.set(false)
+            }
+        }
+    }
+
+    private suspend fun handleRivalRankingUpdate(snapshot: LiveRankingSnapshot) {
+        val prevMap = previousRankingByClanId
+        val cfg = (configState.value as? UiState.Success)?.data ?: ClanConfig()
+        val trackedId = liveTrackedClan.value?.clanId
+            ?: cfg.trackedClanId.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
+        val detected = mutableListOf<RivalRepEvent>()
+
+        if (prevMap.isNotEmpty()) {
+            snapshot.clans.forEach { clan ->
+                if (clan.clanId == trackedId) return@forEach
+                val prev = prevMap[clan.clanId] ?: return@forEach
+                val delta = clan.reputation - prev.reputation
+                if (delta > 0L) {
+                    detected.add(
+                        RivalRepEvent(
+                            id = "rival_${clan.clanId}_${snapshot.fetchedAtMillis}",
+                            timestampMs = snapshot.fetchedAtMillis,
+                            clanId = clan.clanId,
+                            clanName = clan.name,
+                            rank = clan.rank,
+                            previousRep = prev.reputation,
+                            newRep = clan.reputation,
+                            delta = delta
+                        )
                     )
                 }
-                if (showToast) {
-                    _events.tryEmit(err.message ?: "Gagal sinkron data live.")
+            }
+        }
+
+        previousRankingByClanId = snapshot.clans.associateBy { it.clanId }.toMutableMap()
+
+        if (detected.isNotEmpty()) {
+            val topN = _rivalAlertTopN.value
+            val matching = detected.filter { it.rank <= topN }.sortedByDescending { it.delta }
+            if (matching.isNotEmpty()) {
+                if (localStore != null) {
+                    _rivalEvents.value = localStore.appendRivalEvents(matching)
+                } else {
+                    _rivalEvents.value = (matching + _rivalEvents.value).distinctBy { it.id }.take(80)
+                }
+                if (_rivalAlertEnabled.value) {
+                    appContext?.let { RivalNotificationHelper.notifyRivalGains(it, matching) }
+                    val top = matching.first()
+                    val msg = if (matching.size == 1) {
+                        "Lawan naik: #${top.rank} ${top.clanName} (+${ZenshinFormatters.formatNumber(top.delta)} Rep)"
+                    } else {
+                        "${matching.size} lawan naik! Tertinggi: #${top.rank} ${top.clanName} (+${ZenshinFormatters.formatNumber(top.delta)})"
+                    }
+                    _events.tryEmit(msg)
                 }
             }
         }
@@ -1219,7 +1325,7 @@ class ZenshinViewModel(
         const val TAG = "ZenshinVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
         const val REALTIME_POLL_MS = 3_000L
-        const val RANKING_POLL_MS = 30_000L
+        const val RANKING_POLL_MS = 10_000L
         const val MIN_LOCAL_CHANGE_MS = 15_000L
         const val LOCAL_HEARTBEAT_MS = 5L * 60L * 1000L
         const val MIN_DAILY_CHANGE_MS = 10_000L
