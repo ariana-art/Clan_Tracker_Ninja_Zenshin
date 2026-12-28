@@ -15,11 +15,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,7 +36,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,11 +52,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppTimeZone
+import com.example.data.TimeRangeSlot
 import com.example.data.TimeWindow
 import com.example.data.ZenshinFormatters
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CoralNegative
 import com.example.ui.theme.CrimsonPrimary
+import com.example.ui.theme.EventQuestColor
+import com.example.ui.theme.EventRushColor
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.JadePositive
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -72,8 +86,17 @@ fun MemberMovementHeaderAndControls(
     onTimeWindowChange: (TimeWindow) -> Unit,
     onSortModeChange: (MemberSortMode) -> Unit,
     onRefreshMembers: () -> Unit,
+    snapshotDateKey: String = ZenshinFormatters.todayDateKey(activeTimeZone),
+    timeSlots: List<TimeRangeSlot> = emptyList(),
+    selectedTimeSlot: TimeRangeSlot? = null,
+    onTimeSlotSelected: (TimeRangeSlot?) -> Unit = {},
+    onShiftSnapshotDate: (Int) -> Unit = {},
+    onResetSnapshotDateToday: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var slotPanelExpanded by rememberSaveable { mutableStateOf(true) }
+    val isSnapshotToday = snapshotDateKey == ZenshinFormatters.todayDateKey(activeTimeZone)
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -151,50 +174,308 @@ fun MemberMovementHeaderAndControls(
             }
         }
 
-        // 7-Option Scrollable Time Window Selector
-        Row(
+        // Live Mode Pill + 2x4 Snapshot Interval Grid (matching requested layout)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TimeWindow.entries.forEach { window ->
-                val selected = window == selectedWindow
-                val accent = if (window == TimeWindow.LIVE) JadePositive else CrimsonPrimary
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selected) accent.copy(alpha = 0.22f) else SlateSurface,
-                    border = BorderStroke(
-                        if (selected) 1.5.dp else 1.dp,
-                        if (selected) accent else HairlineBorder
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onTimeWindowChange(window) }
-                        .testTag("window_chip_${window.name.lowercase()}")
+            val liveSelected = selectedWindow == TimeWindow.LIVE
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (liveSelected) JadePositive.copy(alpha = 0.2f) else SlateSurface,
+                border = BorderStroke(
+                    if (liveSelected) 1.5.dp else 1.dp,
+                    if (liveSelected) JadePositive else HairlineBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onTimeWindowChange(TimeWindow.LIVE) }
+                    .testTag("window_chip_live")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (liveSelected) JadePositive else JadePositive.copy(alpha = 0.55f))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Live / Terbaru (Hari Ini · Auto 3s)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (liveSelected) JadePositive else TextSecondary,
+                        fontWeight = if (liveSelected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+
+            // 2 rows x 4 columns: 5m, 10m, 1j, 2j / 3j, 6j, 12j, 24j
+            TimeWindow.gridIntervals.chunked(4).forEach { rowWindows ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowWindows.forEach { window ->
+                        val selected = window == selectedWindow
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) EventQuestColor else SlateSurface,
+                            border = BorderStroke(
+                                if (selected) 1.5.dp else 1.dp,
+                                if (selected) EventQuestColor else HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onTimeWindowChange(window)
+                                    slotPanelExpanded = true
+                                }
+                                .testTag("window_chip_${window.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = window.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) Color.White else TextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hour-to-Hour "Pilih waktu:" Panel (2-column slot grid like reference screenshot)
+        if (selectedWindow != TimeWindow.LIVE && timeSlots.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = SlateSurface,
+                border = BorderStroke(1.dp, HairlineBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { slotPanelExpanded = !slotPanelExpanded }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = EventRushColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = if (selectedTimeSlot != null) {
+                                        "Pilih waktu: ${selectedTimeSlot.label}"
+                                    } else {
+                                        "Pilih waktu (${activeTimeZone.shortCode}):"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${timeSlots.count { it.hasData }}/${timeSlots.size} slot ada snapshot di HP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { slotPanelExpanded = !slotPanelExpanded },
+                            modifier = Modifier.testTag("toggle_time_slot_panel")
+                        ) {
+                            Icon(
+                                imageVector = if (slotPanelExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (slotPanelExpanded) "Tutup daftar waktu" else "Buka daftar waktu",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+
+                    // Date switcher + reset rolling button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (window == TimeWindow.LIVE) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (selected) JadePositive else JadePositive.copy(alpha = 0.6f))
+                            IconButton(
+                                onClick = { onShiftSnapshotDate(-1) },
+                                modifier = Modifier.testTag("snapshot_prev_day")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                    contentDescription = "Tanggal sebelumnya",
+                                    tint = TextPrimary
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                             }
-                            Text(
-                                text = window.shortLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) TextPrimary else TextSecondary,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SlateElevated,
+                                border = BorderStroke(1.dp, SubtleDivider),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onResetSnapshotDateToday() }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = ZenshinFormatters.formatDisplayDate(snapshotDateKey, activeTimeZone),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSnapshotToday) AmberGold else TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onShiftSnapshotDate(1) },
+                                enabled = !isSnapshotToday,
+                                modifier = Modifier.testTag("snapshot_next_day")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Tanggal berikutnya",
+                                    tint = if (isSnapshotToday) TextTertiary else TextPrimary
+                                )
+                            }
+                        }
+
+                        if (selectedTimeSlot != null) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = SlateElevated,
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onTimeSlotSelected(null) }
+                                    .testTag("clear_time_slot")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Terbaru",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (slotPanelExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            timeSlots.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { slot ->
+                                        val isSelected = selectedTimeSlot?.id == slot.id
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isSelected) EventRushColor else SlateElevated,
+                                            border = BorderStroke(
+                                                if (isSelected) 1.5.dp else 1.dp,
+                                                when {
+                                                    isSelected -> EventRushColor
+                                                    slot.isCurrent -> AmberGold.copy(alpha = 0.65f)
+                                                    slot.hasData -> JadePositive.copy(alpha = 0.55f)
+                                                    else -> EventRushColor.copy(alpha = 0.28f)
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onTimeSlotSelected(slot) }
+                                                .testTag("time_slot_${slot.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = slot.label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                    ),
+                                                    color = when {
+                                                        isSelected -> Color.White
+                                                        slot.hasData || slot.isCurrent -> TextPrimary
+                                                        else -> TextSecondary
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (slot.hasData || slot.isCurrent) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                when {
+                                                                    isSelected -> Color.White
+                                                                    slot.isCurrent -> AmberGold
+                                                                    else -> JadePositive
+                                                                }
+                                                            )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -221,9 +502,15 @@ fun MemberMovementHeaderAndControls(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (selectedWindow == TimeWindow.LIVE) "GAIN HARI INI" else "GAIN ${selectedWindow.fullLabel.uppercase()}",
+                            text = when {
+                                selectedWindow == TimeWindow.LIVE -> "GAIN HARI INI"
+                                movement.selectedSlotLabel != null -> "GAIN ${movement.selectedSlotLabel}"
+                                else -> "GAIN ${selectedWindow.fullLabel.uppercase()}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         val gainColor = when {
@@ -300,6 +587,15 @@ fun MemberMovementHeaderAndControls(
                 val baselineNote = when {
                     selectedWindow == TimeWindow.LIVE -> {
                         "Menampilkan perolehan reputasi hari ini langsung dari ninjazenshin.online."
+                    }
+                    movement.selectedSlotLabel != null && movement.items.isEmpty() -> {
+                        "Belum ada snapshot tersimpan di memori HP pada rentang ${movement.selectedSlotLabel} (${ZenshinFormatters.formatDisplayDate(snapshotDateKey, activeTimeZone)})."
+                    }
+                    movement.selectedSlotLabel != null && movement.baselineCapturedAtMs == null -> {
+                        "Tersedia ${movement.slotSnapshotCount} snapshot pada ${movement.selectedSlotLabel}, butuh minimal 2 titik waktu untuk hitung selisih."
+                    }
+                    movement.selectedSlotLabel != null && movement.baselineCapturedAtMs != null -> {
+                        "Slot ${movement.selectedSlotLabel}: ${ZenshinFormatters.formatClockDate(movement.baselineCapturedAtMs, activeTimeZone)} → ${ZenshinFormatters.formatClockDate(movement.currentCapturedAtMs, activeTimeZone)}."
                     }
                     movement.baselineCapturedAtMs == null -> {
                         "Belum ada snapshot pembanding tersimpan di memori HP. Sistem sinkron otomatis tiap 3 detik dan menyimpan riwayat harian ke perangkat."

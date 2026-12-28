@@ -18,6 +18,7 @@ import com.example.data.MemberRole
 import com.example.data.MemberSnapshot
 import com.example.data.NinjaZenshinApi
 import com.example.data.PlayerMovementEvent
+import com.example.data.TimeRangeSlot
 import com.example.data.TimeWindow
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
@@ -88,7 +89,9 @@ data class MemberMovementSummary(
     val totalWindowGain: Long,
     val activeMoversCount: Int,
     val topMover: MemberMovementItem?,
-    val items: List<MemberMovementItem>
+    val items: List<MemberMovementItem>,
+    val selectedSlotLabel: String? = null,
+    val slotSnapshotCount: Int = 0
 )
 
 class ZenshinViewModel(
@@ -106,6 +109,12 @@ class ZenshinViewModel(
 
     private val _selectedTimeWindow = MutableStateFlow(TimeWindow.LIVE)
     val selectedTimeWindow: StateFlow<TimeWindow> = _selectedTimeWindow.asStateFlow()
+
+    private val _snapshotDateKey = MutableStateFlow(ZenshinFormatters.todayDateKey(AppTimeZone.INDONESIA))
+    val snapshotDateKey: StateFlow<String> = _snapshotDateKey.asStateFlow()
+
+    private val _selectedTimeSlotId = MutableStateFlow<String?>(null)
+    val selectedTimeSlotId: StateFlow<String?> = _selectedTimeSlotId.asStateFlow()
 
     private val _memberSortMode = MutableStateFlow(MemberSortMode.MOVEMENT)
     val memberSortMode: StateFlow<MemberSortMode> = _memberSortMode.asStateFlow()
@@ -303,120 +312,64 @@ class ZenshinViewModel(
             .distinctBy { "${it.clanId}_${it.capturedAtMs / 10_000L}" }
     }
 
+    val availableTimeSlots: StateFlow<List<TimeRangeSlot>> = combine(
+        _selectedTimeWindow,
+        _snapshotDateKey,
+        activeTimeZone,
+        mergedSnapshotsFlow,
+        configState
+    ) { window, dateKey, tz, mergedSnaps, cfgUi ->
+        val clanId = (cfgUi as? UiState.Success)?.data?.trackedClanId?.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
+            ?: ClanConfig.DEFAULT_CLAN_ID
+        val clanSnaps = mergedSnaps.filter { it.clanId == clanId }
+        MemberMovementCalculator.buildTimeRangeSlots(
+            dateKey = dateKey,
+            window = window,
+            tz = tz,
+            snapshotsForClan = clanSnaps
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList()
+    )
+
+    val selectedTimeSlot: StateFlow<TimeRangeSlot?> = combine(
+        availableTimeSlots,
+        _selectedTimeSlotId
+    ) { slots, selectedId ->
+        if (selectedId == null) null else slots.firstOrNull { it.id == selectedId }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null
+    )
+
     val memberMovementSummary: StateFlow<MemberMovementSummary> = combine(
         liveTrackedMembers,
         mergedSnapshotsFlow,
-        selectedTimeWindow,
+        combine(selectedTimeWindow, selectedTimeSlot) { w, s -> w to s },
         memberSortMode,
         configState
-    ) { membersUi, mergedSnaps, window, sortMode, cfgUi ->
+    ) { membersUi, mergedSnaps, windowAndSlot, sortMode, cfgUi ->
+        val (window, slot) = windowAndSlot
         val cfg = (cfgUi as? UiState.Success)?.data ?: ClanConfig()
         val detail = (membersUi as? UiState.Success)?.data
         val clanId = detail?.clanId?.ifBlank { cfg.trackedClanId }
             ?: cfg.trackedClanId.ifBlank { ClanConfig.DEFAULT_CLAN_ID }
         val clanName = detail?.name?.ifBlank { cfg.clanName }
             ?: cfg.clanName.ifBlank { ClanConfig.DEFAULT_CLAN_NAME }
+        val clanSnaps = mergedSnaps.filter { it.clanId == clanId }
 
-        val currentEntries = detail?.members.orEmpty()
-        val currentCapturedAtMs = detail?.fetchedAtMillis ?: 0L
-        val allSnaps = mergedSnaps
-            .filter { it.clanId == clanId }
-            .sortedBy { it.capturedAtMs }
-
-        if (window == TimeWindow.LIVE) {
-            val rawItems = currentEntries.map { member ->
-                MemberMovementItem(
-                    member = member,
-                    delta = member.todayRep,
-                    hasBaseline = true,
-                    rank = 0
-                )
-            }
-            val sortedItems = sortMovementItems(rawItems, sortMode)
-            val totalGain = detail?.todayRep ?: currentEntries.sumOf { it.todayRep }
-            MemberMovementSummary(
-                window = window,
-                clanName = clanName,
-                clanId = clanId,
-                currentCapturedAtMs = currentCapturedAtMs,
-                baselineCapturedAtMs = null,
-                isExactWindowMatch = true,
-                totalWindowGain = totalGain,
-                activeMoversCount = sortedItems.count { it.delta != 0L },
-                topMover = sortedItems.firstOrNull { it.delta > 0L },
-                items = sortedItems
-            )
-        } else {
-            val targetMs = if (currentCapturedAtMs > 0L) {
-                currentCapturedAtMs - window.durationMs
-            } else {
-                System.currentTimeMillis() - window.durationMs
-            }
-            val eligibleOlder = if (currentCapturedAtMs > 0L) {
-                allSnaps.filter { it.capturedAtMs < currentCapturedAtMs - 10_000L }
-            } else {
-                allSnaps
-            }
-            val exactCandidates = eligibleOlder.filter { it.capturedAtMs <= targetMs }
-            val baselineSnapshot: MemberSnapshot?
-            val isExactMatch: Boolean
-            when {
-                exactCandidates.isNotEmpty() -> {
-                    baselineSnapshot = exactCandidates.minByOrNull { abs(targetMs - it.capturedAtMs) }
-                    isExactMatch = true
-                }
-                eligibleOlder.isNotEmpty() -> {
-                    baselineSnapshot = eligibleOlder.first()
-                    isExactMatch = false
-                }
-                else -> {
-                    baselineSnapshot = null
-                    isExactMatch = false
-                }
-            }
-
-            val baselineByName = baselineSnapshot?.toLiveEntries()
-                ?.associateBy { it.name.trim().lowercase() }
-                .orEmpty()
-
-            val rawItems = currentEntries.map { member ->
-                val prev = baselineByName[member.name.trim().lowercase()]
-                if (prev != null && baselineSnapshot != null) {
-                    MemberMovementItem(
-                        member = member,
-                        delta = member.rep - prev.rep,
-                        hasBaseline = true,
-                        rank = 0
-                    )
-                } else {
-                    MemberMovementItem(
-                        member = member,
-                        delta = 0L,
-                        hasBaseline = false,
-                        rank = 0
-                    )
-                }
-            }
-            val sortedItems = sortMovementItems(rawItems, sortMode)
-            val totalGain = when {
-                baselineSnapshot == null -> 0L
-                detail != null && detail.reputation > 0L && baselineSnapshot.totalRep > 0L ->
-                    detail.reputation - baselineSnapshot.totalRep
-                else -> sortedItems.filter { it.hasBaseline }.sumOf { it.delta }
-            }
-            MemberMovementSummary(
-                window = window,
-                clanName = clanName,
-                clanId = clanId,
-                currentCapturedAtMs = currentCapturedAtMs,
-                baselineCapturedAtMs = baselineSnapshot?.capturedAtMs,
-                isExactWindowMatch = isExactMatch,
-                totalWindowGain = totalGain,
-                activeMoversCount = sortedItems.count { it.hasBaseline && it.delta != 0L },
-                topMover = sortedItems.firstOrNull { it.hasBaseline && it.delta > 0L },
-                items = sortedItems
-            )
-        }
+        MemberMovementCalculator.computeSummary(
+            detail = detail,
+            allSnapsForClan = clanSnaps,
+            window = window,
+            selectedSlot = slot,
+            sortMode = sortMode,
+            clanId = clanId,
+            clanName = clanName
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -613,6 +566,26 @@ class ZenshinViewModel(
 
     fun setTimeWindow(window: TimeWindow) {
         _selectedTimeWindow.value = window
+        _selectedTimeSlotId.value = null
+    }
+
+    fun selectTimeSlot(slot: TimeRangeSlot?) {
+        _selectedTimeSlotId.value = if (_selectedTimeSlotId.value == slot?.id) null else slot?.id
+    }
+
+    fun shiftSnapshotDate(offsetDays: Int) {
+        val tz = activeTimeZone.value
+        val next = ZenshinFormatters.shiftDateKey(_snapshotDateKey.value, offsetDays, tz)
+        val today = ZenshinFormatters.todayDateKey(tz)
+        if (next <= today) {
+            _snapshotDateKey.value = next
+            _selectedTimeSlotId.value = null
+        }
+    }
+
+    fun resetSnapshotDateToday() {
+        _snapshotDateKey.value = ZenshinFormatters.todayDateKey(activeTimeZone.value)
+        _selectedTimeSlotId.value = null
     }
 
     fun setMemberSortMode(mode: MemberSortMode) {

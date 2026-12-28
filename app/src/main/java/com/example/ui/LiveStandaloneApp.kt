@@ -151,6 +151,9 @@ fun LiveStandaloneZenshinApp() {
     val dailySnapshots by viewModel.filteredDailySnapshots.collectAsStateWithLifecycle()
     val movementEvents by viewModel.filteredMovementEvents.collectAsStateWithLifecycle()
     val recentMemberDeltas by viewModel.recentMemberDeltas.collectAsStateWithLifecycle()
+    val snapshotDateKey by viewModel.snapshotDateKey.collectAsStateWithLifecycle()
+    val availableTimeSlots by viewModel.availableTimeSlots.collectAsStateWithLifecycle()
+    val selectedTimeSlot by viewModel.selectedTimeSlot.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(StandaloneTab.DASHBOARD) }
     var inspectingClan by remember { mutableStateOf<LiveClanEntry?>(null) }
@@ -498,7 +501,13 @@ fun LiveStandaloneZenshinApp() {
                                             isSyncingMembers = isSyncingMembers,
                                             onTimeWindowChange = viewModel::setTimeWindow,
                                             onSortModeChange = viewModel::setMemberSortMode,
-                                            onRefreshMembers = { viewModel.syncLiveMembersNow(silent = false) }
+                                            onRefreshMembers = { viewModel.syncLiveMembersNow(silent = false) },
+                                            snapshotDateKey = snapshotDateKey,
+                                            timeSlots = availableTimeSlots,
+                                            selectedTimeSlot = selectedTimeSlot,
+                                            onTimeSlotSelected = viewModel::selectTimeSlot,
+                                            onShiftSnapshotDate = viewModel::shiftSnapshotDate,
+                                            onResetSnapshotDateToday = viewModel::resetSnapshotDateToday
                                         )
                                     }
 

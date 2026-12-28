@@ -41,13 +41,29 @@ enum class TimeWindow(
     val durationMs: Long
 ) {
     LIVE("Live", "Live / Terbaru", 0L),
-    M5("5m", "5 Menit", 5L * 60L * 1000L),
-    H1("1j", "1 Jam", 1L * 60L * 60L * 1000L),
-    H3("3j", "3 Jam", 3L * 60L * 60L * 1000L),
-    H6("6j", "6 Jam", 6L * 60L * 60L * 1000L),
-    H12("12j", "12 Jam", 12L * 60L * 60L * 1000L),
-    H24("24j", "24 Jam", 24L * 60L * 60L * 1000L)
+    M5("5 Menit", "5 Menit", 5L * 60L * 1000L),
+    M10("10 Menit", "10 Menit", 10L * 60L * 1000L),
+    H1("1 Jam", "1 Jam", 1L * 60L * 60L * 1000L),
+    H2("2 Jam", "2 Jam", 2L * 60L * 60L * 1000L),
+    H3("3 Jam", "3 Jam", 3L * 60L * 60L * 1000L),
+    H6("6 Jam", "6 Jam", 6L * 60L * 60L * 1000L),
+    H12("12 Jam", "12 Jam", 12L * 60L * 60L * 1000L),
+    H24("24 Jam", "24 Jam", 24L * 60L * 60L * 1000L);
+
+    companion object {
+        val gridIntervals: List<TimeWindow> = listOf(M5, M10, H1, H2, H3, H6, H12, H24)
+    }
 }
+
+data class TimeRangeSlot(
+    val id: String,
+    val startMs: Long,
+    val endMs: Long,
+    val label: String,
+    val hasData: Boolean = false,
+    val snapshotCount: Int = 0,
+    val isCurrent: Boolean = false
+)
 
 enum class EventTag(val label: String) {
     NORMAL("Normal"),
@@ -237,6 +253,25 @@ object ZenshinFormatters {
             timeZone = tz.toTimeZone()
         }.format(Date(epochMs))
         return "$time ${tz.shortCode}"
+    }
+
+    fun formatHourDot(epochMs: Long, tz: AppTimeZone): String =
+        SimpleDateFormat("HH.mm", Locale.US).apply {
+            timeZone = tz.toTimeZone()
+        }.format(Date(epochMs))
+
+    fun startOfDayMillis(dateKey: String, tz: AppTimeZone = AppTimeZone.INDONESIA): Long {
+        val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = tz.toTimeZone()
+        }
+        val parsed = runCatching { parser.parse(dateKey) }.getOrNull() ?: Date()
+        return Calendar.getInstance(tz.toTimeZone()).apply {
+            time = parsed
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
     }
 
     fun makeLogDocId(dateKey: String, hourSlot: Int): String =

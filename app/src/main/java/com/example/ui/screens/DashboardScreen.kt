@@ -71,6 +71,7 @@ import com.example.data.HourlyLog
 import com.example.data.LiveClanDetail
 import com.example.data.LiveClanEntry
 import com.example.data.PlayerMovementEvent
+import com.example.data.TimeRangeSlot
 import com.example.data.TimeWindow
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
@@ -146,6 +147,12 @@ fun DashboardScreen(
     onToggleAutoSync: () -> Unit = {},
     onSelectDailySnapshot: (DailySnapshotRecord) -> Unit = {},
     onDeleteDailySnapshot: ((DailySnapshotRecord) -> Unit)? = null,
+    snapshotDateKey: String = ZenshinFormatters.todayDateKey(activeTimeZone),
+    timeSlots: List<TimeRangeSlot> = emptyList(),
+    selectedTimeSlot: TimeRangeSlot? = null,
+    onTimeSlotSelected: (TimeRangeSlot?) -> Unit = {},
+    onShiftSnapshotDate: (Int) -> Unit = {},
+    onResetSnapshotDateToday: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isToday = summary.selectedDateKey == ZenshinFormatters.todayDateKey(activeTimeZone)
@@ -516,7 +523,13 @@ fun DashboardScreen(
                 isSyncingMembers = isSyncingMembers,
                 onTimeWindowChange = onTimeWindowChange,
                 onSortModeChange = onMemberSortModeChange,
-                onRefreshMembers = onRefreshMembers
+                onRefreshMembers = onRefreshMembers,
+                snapshotDateKey = snapshotDateKey,
+                timeSlots = timeSlots,
+                selectedTimeSlot = selectedTimeSlot,
+                onTimeSlotSelected = onTimeSlotSelected,
+                onShiftSnapshotDate = onShiftSnapshotDate,
+                onResetSnapshotDateToday = onResetSnapshotDateToday
             )
         }
 

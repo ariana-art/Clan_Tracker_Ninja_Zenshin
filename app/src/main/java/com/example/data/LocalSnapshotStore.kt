@@ -398,7 +398,7 @@ class LocalSnapshotStore(context: Context) {
         private const val FILE_MEMBER_SNAPSHOTS = "member_snapshots.json"
         private const val FILE_DAILY_SNAPSHOTS = "daily_snapshots.json"
         private const val FILE_MOVEMENT_EVENTS = "movement_events.json"
-        private const val MAX_TOTAL_MEMBER_SNAPSHOTS = 400
+        private const val MAX_TOTAL_MEMBER_SNAPSHOTS = 600
         private const val MAX_DAILY_RECORDS = 90
         private const val MAX_MOVEMENT_EVENTS = 120
     }

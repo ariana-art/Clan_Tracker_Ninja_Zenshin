@@ -230,6 +230,9 @@ private fun AuthenticatedZenshinApp(
     val dailySnapshots by viewModel.filteredDailySnapshots.collectAsStateWithLifecycle()
     val movementEvents by viewModel.filteredMovementEvents.collectAsStateWithLifecycle()
     val recentMemberDeltas by viewModel.recentMemberDeltas.collectAsStateWithLifecycle()
+    val snapshotDateKey by viewModel.snapshotDateKey.collectAsStateWithLifecycle()
+    val availableTimeSlots by viewModel.availableTimeSlots.collectAsStateWithLifecycle()
+    val selectedTimeSlot by viewModel.selectedTimeSlot.collectAsStateWithLifecycle()
 
     val config = (configState as? UiState.Success)?.data ?: ClanConfig()
     val allLogs = (logsState as? UiState.Success)?.data.orEmpty()
@@ -416,7 +419,13 @@ private fun AuthenticatedZenshinApp(
                                 recentMemberDeltas = recentMemberDeltas,
                                 onToggleAutoSync = viewModel::toggleAutoSync,
                                 onSelectDailySnapshot = { inspectingDailySnapshot = it },
-                                onDeleteDailySnapshot = viewModel::deleteDailySnapshot
+                                onDeleteDailySnapshot = viewModel::deleteDailySnapshot,
+                                snapshotDateKey = snapshotDateKey,
+                                timeSlots = availableTimeSlots,
+                                selectedTimeSlot = selectedTimeSlot,
+                                onTimeSlotSelected = viewModel::selectTimeSlot,
+                                onShiftSnapshotDate = viewModel::shiftSnapshotDate,
+                                onResetSnapshotDateToday = viewModel::resetSnapshotDateToday
                             )
                             AppTab.RANKING -> LiveRankingScreen(
                                 rankingState = liveRankingState,
