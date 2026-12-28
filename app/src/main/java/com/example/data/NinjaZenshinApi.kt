@@ -8,6 +8,8 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Calendar
+import java.util.TimeZone
 
 data class LiveClanEntry(
     val rank: Int,
@@ -46,6 +48,36 @@ data class LiveClanDetail(
     val fetchedAtMillis: Long
 )
 
+data class LivePveEntry(
+    val rank: Int,
+    val name: String,
+    val score: Long
+)
+
+data class LivePveSnapshot(
+    val seasonLabel: String,
+    val seasonEndIso: String,
+    val onlineCount: Int,
+    val players: List<LivePveEntry>,
+    val fetchedAtMillis: Long
+)
+
+data class LivePvpEntry(
+    val rank: Int,
+    val name: String,
+    val score: Long,
+    val wins: Int,
+    val losses: Int
+)
+
+data class LivePvpSnapshot(
+    val seasonLabel: String,
+    val seasonEndIso: String,
+    val onlineCount: Int,
+    val players: List<LivePvpEntry>,
+    val fetchedAtMillis: Long
+)
+
 class NinjaZenshinApi {
 
     suspend fun fetchClanRankings(): Result<LiveRankingSnapshot> = withContext(Dispatchers.IO) {
@@ -61,6 +93,20 @@ class NinjaZenshinApi {
             require(cleanId.matches(Regex("^\\d+$"))) { "ID clan tidak valid." }
             val jsonText = httpGet("$MEMBERS_BASE_URL/$cleanId")
             parseClanMembersJson(cleanId, jsonText)
+        }
+    }
+
+    suspend fun fetchPveLeaderboard(): Result<LivePveSnapshot> = withContext(Dispatchers.IO) {
+        runCatching {
+            val html = httpGet(PVE_LEADERBOARD_URL)
+            parsePveLeaderboardHtml(html)
+        }
+    }
+
+    suspend fun fetchPvpLeaderboard(): Result<LivePvpSnapshot> = withContext(Dispatchers.IO) {
+        runCatching {
+            val html = httpGet(PVP_LEADERBOARD_URL)
+            parsePvpLeaderboardHtml(html)
         }
     }
 
@@ -186,6 +232,97 @@ class NinjaZenshinApi {
         )
     }
 
+    private fun parsePveLeaderboardHtml(html: String): LivePveSnapshot {
+        val seasonLabel = Regex("""<div\s+class="lb-season">\s*(.*?)\s*</div>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1)?.let { decodeHtml(stripTags(it)) }?.trim().orEmpty()
+            .ifBlank { "Season PvE Aktif" }
+
+        val seasonEndIso = Regex("""id="lbcd"[^>]*data-end="([^"]+)"""")
+            .find(html)?.groupValues?.get(1)?.trim().orEmpty()
+            .ifBlank { Regex("""data-end="([^"]+)"""").find(html)?.groupValues?.get(1)?.trim().orEmpty() }
+
+        val onlineCount = Regex("""class="lb-online"[^>]*>.*?(\d+)\s+online""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+            .find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+        val tbody = Regex("""<table\s+class="lb-table">.*?<tbody>(.*?)</tbody>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1)
+            ?: throw IllegalStateException("Tabel leaderboard PvE tidak ditemukan.")
+
+        val rowRegex = Regex(
+            """<tr[^>]*>\s*<td[^>]*>\s*(\d+)\s*</td>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>\s*([^<]*)\s*</td>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+
+        val players = rowRegex.findAll(tbody).map { m ->
+            LivePveEntry(
+                rank = m.groupValues[1].toIntOrNull() ?: 0,
+                name = decodeHtml(stripTags(m.groupValues[2])).trim(),
+                score = parseLongDigits(m.groupValues[3])
+            )
+        }.toList()
+
+        if (players.isEmpty()) {
+            throw IllegalStateException("Data leaderboard PvE kosong.")
+        }
+
+        return LivePveSnapshot(
+            seasonLabel = seasonLabel,
+            seasonEndIso = seasonEndIso,
+            onlineCount = onlineCount,
+            players = players,
+            fetchedAtMillis = System.currentTimeMillis()
+        )
+    }
+
+    private fun parsePvpLeaderboardHtml(html: String): LivePvpSnapshot {
+        val seasonLabel = Regex("""(Season\s+\d+(?:\s*(?:&middot;|·|-)\s*Round\s+\d+/\d+)?)""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)?.let(::decodeHtml)?.trim().orEmpty()
+            .ifBlank { "Season PvP Aktif" }
+
+        val seasonEndIso = Regex("""id="pvpcd"[^>]*data-end="([^"]+)"""")
+            .find(html)?.groupValues?.get(1)?.trim().orEmpty()
+            .ifBlank { Regex("""data-end="([^"]+)"""").find(html)?.groupValues?.get(1)?.trim().orEmpty() }
+
+        val onlineCount = Regex("""class="pvp-online"[^>]*>.*?(\d+)\s+online""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+            .find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+        val tbody = Regex("""<table\s+class="pvp-table">.*?<tbody>(.*?)</tbody>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1)
+            ?: throw IllegalStateException("Tabel leaderboard PvP tidak ditemukan.")
+
+        val rowRegex = Regex(
+            """<tr[^>]*>\s*<td[^>]*>\s*(\d+)\s*</td>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>\s*([^<]*)\s*</td>\s*<td[^>]*>(.*?)</td>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+
+        val players = rowRegex.findAll(tbody).map { m ->
+            val wlHtml = m.groupValues[4]
+            val wins = Regex("""<b>\s*(\d[\d,.]*)\s*</b>""", RegexOption.IGNORE_CASE)
+                .find(wlHtml)?.groupValues?.get(1)?.let(::parseLongDigits)?.toInt() ?: 0
+            val losses = Regex("""<s>\s*(\d[\d,.]*)\s*</s>""", RegexOption.IGNORE_CASE)
+                .find(wlHtml)?.groupValues?.get(1)?.let(::parseLongDigits)?.toInt() ?: 0
+            LivePvpEntry(
+                rank = m.groupValues[1].toIntOrNull() ?: 0,
+                name = decodeHtml(stripTags(m.groupValues[2])).trim(),
+                score = parseLongDigits(m.groupValues[3]),
+                wins = wins,
+                losses = losses
+            )
+        }.toList()
+
+        if (players.isEmpty()) {
+            throw IllegalStateException("Data leaderboard PvP kosong.")
+        }
+
+        return LivePvpSnapshot(
+            seasonLabel = seasonLabel,
+            seasonEndIso = seasonEndIso,
+            onlineCount = onlineCount,
+            players = players,
+            fetchedAtMillis = System.currentTimeMillis()
+        )
+    }
+
     private fun parseLongDigits(raw: String): Long =
         raw.filter(Char::isDigit).toLongOrNull() ?: 0L
 
@@ -198,6 +335,29 @@ class NinjaZenshinApi {
     companion object {
         const val RANKING_URL = "https://ninjazenshin.online/clan-ranking"
         const val MEMBERS_BASE_URL = "https://ninjazenshin.online/clan-ranking/members"
+        const val PVE_LEADERBOARD_URL = "https://ninjazenshin.online/leaderboard"
+        const val PVP_LEADERBOARD_URL = "https://ninjazenshin.online/pvp-leaderboard"
         private const val TIMEOUT_MS = 12_000
+
+        /**
+         * API 24-safe ISO-8601 timestamp parser (supports e.g. 2027-01-04T00:00:08+08:00 or Z).
+         */
+        fun parseSeasonEndMillis(iso: String): Long? {
+            val trimmed = iso.trim()
+            if (trimmed.isEmpty()) return null
+            val match = Regex("""^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:Z|([+-])(\d{2}):?(\d{2}))$""")
+                .matchEntire(trimmed) ?: return null
+            val (year, month, day, hour, minute, second) = match.destructured
+            val sign = match.groupValues[7]
+            val tz = if (sign.isEmpty()) {
+                TimeZone.getTimeZone("GMT")
+            } else {
+                TimeZone.getTimeZone("GMT$sign${match.groupValues[8]}:${match.groupValues[9]}")
+            }
+            return Calendar.getInstance(tz).apply {
+                set(year.toInt(), month.toInt() - 1, day.toInt(), hour.toInt(), minute.toInt(), second.toInt())
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
     }
 }

@@ -74,6 +74,28 @@ data class RivalRepEvent(
     val delta: Long
 )
 
+data class PveScoreEvent(
+    val id: String,
+    val timestampMs: Long,
+    val name: String,
+    val rank: Int,
+    val previousScore: Long,
+    val newScore: Long,
+    val delta: Long
+)
+
+data class PvpActivityEvent(
+    val id: String,
+    val timestampMs: Long,
+    val name: String,
+    val rank: Int,
+    val previousScore: Long,
+    val newScore: Long,
+    val scoreDelta: Long,
+    val winsDelta: Int,
+    val lossesDelta: Int
+)
+
 class LocalSnapshotStore(context: Context) {
 
     private val storageDir = File(context.applicationContext.filesDir, DIR_NAME).apply {
@@ -83,6 +105,8 @@ class LocalSnapshotStore(context: Context) {
     private val dailySnapshotsFile = File(storageDir, FILE_DAILY_SNAPSHOTS)
     private val movementEventsFile = File(storageDir, FILE_MOVEMENT_EVENTS)
     private val rivalEventsFile = File(storageDir, FILE_RIVAL_EVENTS)
+    private val pveEventsFile = File(storageDir, FILE_PVE_EVENTS)
+    private val pvpEventsFile = File(storageDir, FILE_PVP_EVENTS)
     private val mutex = Mutex()
 
     suspend fun loadMemberSnapshots(): List<LocalMemberSnapshot> = withContext(Dispatchers.IO) {
@@ -106,6 +130,18 @@ class LocalSnapshotStore(context: Context) {
     suspend fun loadRivalEvents(): List<RivalRepEvent> = withContext(Dispatchers.IO) {
         mutex.withLock {
             readRivalEventsUnlocked()
+        }
+    }
+
+    suspend fun loadPveEvents(): List<PveScoreEvent> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            readPveEventsUnlocked()
+        }
+    }
+
+    suspend fun loadPvpEvents(): List<PvpActivityEvent> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            readPvpEventsUnlocked()
         }
     }
 
@@ -221,6 +257,46 @@ class LocalSnapshotStore(context: Context) {
     suspend fun clearRivalEvents(): List<RivalRepEvent> = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (rivalEventsFile.exists()) rivalEventsFile.delete()
+            emptyList()
+        }
+    }
+
+    suspend fun appendPveEvents(newEvents: List<PveScoreEvent>): List<PveScoreEvent> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readPveEventsUnlocked()
+                val merged = (newEvents + existing)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestampMs }
+                    .take(MAX_LEADERBOARD_EVENTS)
+                writeJsonAtomically(pveEventsFile, encodePveEvents(merged))
+                merged
+            }
+        }
+
+    suspend fun clearPveEvents(): List<PveScoreEvent> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (pveEventsFile.exists()) pveEventsFile.delete()
+            emptyList()
+        }
+    }
+
+    suspend fun appendPvpEvents(newEvents: List<PvpActivityEvent>): List<PvpActivityEvent> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = readPvpEventsUnlocked()
+                val merged = (newEvents + existing)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestampMs }
+                    .take(MAX_LEADERBOARD_EVENTS)
+                writeJsonAtomically(pvpEventsFile, encodePvpEvents(merged))
+                merged
+            }
+        }
+
+    suspend fun clearPvpEvents(): List<PvpActivityEvent> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (pvpEventsFile.exists()) pvpEventsFile.delete()
             emptyList()
         }
     }
@@ -413,6 +489,54 @@ class LocalSnapshotStore(context: Context) {
         return arr.toString()
     }
 
+    private fun readPveEventsUnlocked(): List<PveScoreEvent> {
+        if (!pveEventsFile.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(pveEventsFile.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        PveScoreEvent(
+                            id = obj.optString("id"),
+                            timestampMs = obj.optLong("timestampMs"),
+                            name = obj.optString("name"),
+                            rank = obj.optInt("rank"),
+                            previousScore = obj.optLong("previousScore"),
+                            newScore = obj.optLong("newScore"),
+                            delta = obj.optLong("delta")
+                        )
+                    )
+                }
+            }.sortedByDescending { it.timestampMs }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun readPvpEventsUnlocked(): List<PvpActivityEvent> {
+        if (!pvpEventsFile.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(pvpEventsFile.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        PvpActivityEvent(
+                            id = obj.optString("id"),
+                            timestampMs = obj.optLong("timestampMs"),
+                            name = obj.optString("name"),
+                            rank = obj.optInt("rank"),
+                            previousScore = obj.optLong("previousScore"),
+                            newScore = obj.optLong("newScore"),
+                            scoreDelta = obj.optLong("scoreDelta"),
+                            winsDelta = obj.optInt("winsDelta"),
+                            lossesDelta = obj.optInt("lossesDelta")
+                        )
+                    )
+                }
+            }.sortedByDescending { it.timestampMs }
+        }.getOrDefault(emptyList())
+    }
+
     private fun encodeRivalEvents(list: List<RivalRepEvent>): String {
         val arr = JSONArray()
         list.forEach { ev ->
@@ -426,6 +550,42 @@ class LocalSnapshotStore(context: Context) {
                     .put("previousRep", ev.previousRep)
                     .put("newRep", ev.newRep)
                     .put("delta", ev.delta)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun encodePveEvents(list: List<PveScoreEvent>): String {
+        val arr = JSONArray()
+        list.forEach { ev ->
+            arr.put(
+                JSONObject()
+                    .put("id", ev.id)
+                    .put("timestampMs", ev.timestampMs)
+                    .put("name", ev.name)
+                    .put("rank", ev.rank)
+                    .put("previousScore", ev.previousScore)
+                    .put("newScore", ev.newScore)
+                    .put("delta", ev.delta)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun encodePvpEvents(list: List<PvpActivityEvent>): String {
+        val arr = JSONArray()
+        list.forEach { ev ->
+            arr.put(
+                JSONObject()
+                    .put("id", ev.id)
+                    .put("timestampMs", ev.timestampMs)
+                    .put("name", ev.name)
+                    .put("rank", ev.rank)
+                    .put("previousScore", ev.previousScore)
+                    .put("newScore", ev.newScore)
+                    .put("scoreDelta", ev.scoreDelta)
+                    .put("winsDelta", ev.winsDelta)
+                    .put("lossesDelta", ev.lossesDelta)
             )
         }
         return arr.toString()
@@ -479,9 +639,12 @@ class LocalSnapshotStore(context: Context) {
         private const val FILE_DAILY_SNAPSHOTS = "daily_snapshots.json"
         private const val FILE_MOVEMENT_EVENTS = "movement_events.json"
         private const val FILE_RIVAL_EVENTS = "rival_events.json"
+        private const val FILE_PVE_EVENTS = "pve_events.json"
+        private const val FILE_PVP_EVENTS = "pvp_events.json"
         private const val MAX_TOTAL_MEMBER_SNAPSHOTS = 600
         private const val MAX_DAILY_RECORDS = 90
         private const val MAX_MOVEMENT_EVENTS = 120
         private const val MAX_RIVAL_EVENTS = 80
+        private const val MAX_LEADERBOARD_EVENTS = 100
     }
 }

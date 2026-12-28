@@ -21,11 +21,13 @@ import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Leaderboard
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -85,6 +87,7 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClanRosterScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.LeaderboardScreen
 import com.example.ui.screens.LiveClanMembersSheet
 import com.example.ui.screens.LiveRankingScreen
 import com.example.ui.theme.AmberGold
@@ -110,6 +113,7 @@ private enum class AppTab(
 ) {
     DASHBOARD("Pantau", Icons.Rounded.Analytics, Icons.Outlined.Analytics, "nav_dashboard"),
     RANKING("Ranking", Icons.Rounded.EmojiEvents, Icons.Outlined.EmojiEvents, "nav_ranking"),
+    LEADERBOARD("Leader", Icons.Rounded.Leaderboard, Icons.Outlined.Leaderboard, "nav_leaderboard"),
     HISTORY("Riwayat", Icons.Rounded.History, Icons.Outlined.History, "nav_history"),
     CLAN("Clan", Icons.Rounded.Groups, Icons.Outlined.Groups, "nav_clan")
 }
@@ -237,6 +241,13 @@ private fun AuthenticatedZenshinApp(
     val rivalEvents by viewModel.rivalEvents.collectAsStateWithLifecycle()
     val rivalAlertEnabled by viewModel.rivalAlertEnabled.collectAsStateWithLifecycle()
     val rivalAlertTopN by viewModel.rivalAlertTopN.collectAsStateWithLifecycle()
+    val pveLeaderboardState by viewModel.leaderboards.pveState.collectAsStateWithLifecycle()
+    val pvpLeaderboardState by viewModel.leaderboards.pvpState.collectAsStateWithLifecycle()
+    val pveEvents by viewModel.leaderboards.pveEvents.collectAsStateWithLifecycle()
+    val pvpEvents by viewModel.leaderboards.pvpEvents.collectAsStateWithLifecycle()
+    val activePvpLastSeenMs by viewModel.leaderboards.activePvpLastSeenMs.collectAsStateWithLifecycle()
+    val recentPveDeltas by viewModel.leaderboards.recentPveDeltas.collectAsStateWithLifecycle()
+    val isSyncingLeaderboards by viewModel.leaderboards.isSyncing.collectAsStateWithLifecycle()
 
     val config = (configState as? UiState.Success)?.data ?: ClanConfig()
     val allLogs = (logsState as? UiState.Success)?.data.orEmpty()
@@ -445,6 +456,19 @@ private fun AuthenticatedZenshinApp(
                                     inspectingLiveClan = clan
                                     viewModel.loadClanMembersDetail(clan.clanId)
                                 }
+                            )
+                            AppTab.LEADERBOARD -> LeaderboardScreen(
+                                pveState = pveLeaderboardState,
+                                pvpState = pvpLeaderboardState,
+                                pveEvents = pveEvents,
+                                pvpEvents = pvpEvents,
+                                activePvpLastSeenMs = activePvpLastSeenMs,
+                                recentPveDeltas = recentPveDeltas,
+                                activeTimeZone = activeTimeZone,
+                                isSyncing = isSyncingLeaderboards,
+                                onRefresh = { viewModel.leaderboards.refreshAll(showToast = true) },
+                                onClearPveEvents = viewModel.leaderboards::clearPveEvents,
+                                onClearPvpEvents = viewModel.leaderboards::clearPvpEvents
                             )
                             AppTab.HISTORY -> HistoryScreen(
                                 allLogs = allLogs,

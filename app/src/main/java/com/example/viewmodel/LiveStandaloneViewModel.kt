@@ -111,6 +111,13 @@ class LiveStandaloneViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    val leaderboards = LeaderboardTracker(
+        scope = viewModelScope,
+        liveApi = liveApi,
+        localStore = localStore,
+        events = _events
+    )
+
     private val _countdown = MutableStateFlow(computeCountdown(_activeTimeZone.value))
     val countdown: StateFlow<HourCountdown> = _countdown.asStateFlow()
 
@@ -264,6 +271,7 @@ class LiveStandaloneViewModel(
 
     init {
         // Hydrate persisted phone-memory snapshots immediately
+        leaderboards.hydrateFromLocal()
         viewModelScope.launch {
             val savedSnaps = localStore.loadMemberSnapshots()
             val savedDaily = localStore.loadDailySnapshots()
@@ -298,17 +306,20 @@ class LiveStandaloneViewModel(
         refreshLiveRankings(showToast = false)
         lastRankingPollMs = System.currentTimeMillis()
         syncLiveMembersNow(silent = true)
+        leaderboards.refreshAll(showToast = false)
 
         // Countdown ticker (1s) + expired live badge cleanup
         viewModelScope.launch {
             while (true) {
+                val now = System.currentTimeMillis()
                 _countdown.value = computeCountdown(_activeTimeZone.value)
-                pruneExpiredRecentDeltas(System.currentTimeMillis())
+                pruneExpiredRecentDeltas(now)
+                leaderboards.pruneExpired(now)
                 delay(1000L)
             }
         }
 
-        // Real-time 3-second polling loop (members every 3s, top-100 ranking every 30s)
+        // Real-time 3-second polling loop (members every 3s, top-100 ranking every 10s, PVE/PVP every 15s)
         viewModelScope.launch {
             while (true) {
                 delay(REALTIME_POLL_MS)
@@ -319,6 +330,7 @@ class LiveStandaloneViewModel(
                         lastRankingPollMs = now
                         refreshLiveRankings(showToast = false)
                     }
+                    leaderboards.pollIfDue(now)
                 }
             }
         }

@@ -181,6 +181,13 @@ class ZenshinViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    val leaderboards = LeaderboardTracker(
+        scope = viewModelScope,
+        liveApi = liveApi,
+        localStore = localStore,
+        events = _events
+    )
+
     private val _countdown = MutableStateFlow(computeCountdown(AppTimeZone.INDONESIA))
     val countdown: StateFlow<HourCountdown> = _countdown.asStateFlow()
 
@@ -477,6 +484,7 @@ class ZenshinViewModel(
 
     init {
         // Hydrate phone-memory snapshots immediately
+        leaderboards.hydrateFromLocal()
         if (localStore != null) {
             viewModelScope.launch {
                 val savedSnaps = localStore.loadMemberSnapshots()
@@ -509,6 +517,7 @@ class ZenshinViewModel(
         refreshLiveRankings(showToast = false)
         lastRankingPollMs = System.currentTimeMillis()
         syncLiveMembersNow(silent = true, forceSnapshotSave = false)
+        leaderboards.refreshAll(showToast = false)
 
         // Sync tracked clan or timezone changes from Firestore config
         viewModelScope.launch {
@@ -538,10 +547,12 @@ class ZenshinViewModel(
         // Countdown ticker (1s) + hour rollover auto-record + expired highlight cleanup
         viewModelScope.launch {
             while (true) {
+                val now = System.currentTimeMillis()
                 val tz = activeTimeZone.value
                 val tick = computeCountdown(tz)
                 _countdown.value = tick
-                pruneExpiredRecentDeltas(System.currentTimeMillis())
+                pruneExpiredRecentDeltas(now)
+                leaderboards.pruneExpired(now)
                 if (tick.currentHour != lastAutoSyncHour) {
                     lastAutoSyncHour = tick.currentHour
                     syncAndRecordCurrentHour(silent = true)
@@ -550,7 +561,7 @@ class ZenshinViewModel(
             }
         }
 
-        // Real-time 3-second polling loop (member JSON every 3s, top-100 ranking every 30s)
+        // Real-time 3-second polling loop (member JSON every 3s, top-100 ranking every 10s, PVE/PVP every 15s)
         viewModelScope.launch {
             while (true) {
                 delay(REALTIME_POLL_MS)
@@ -561,6 +572,7 @@ class ZenshinViewModel(
                         lastRankingPollMs = now
                         refreshLiveRankings(showToast = false)
                     }
+                    leaderboards.pollIfDue(now)
                 }
             }
         }

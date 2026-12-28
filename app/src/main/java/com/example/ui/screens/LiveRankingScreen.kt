@@ -58,6 +58,7 @@ import com.example.data.LiveClanEntry
 import com.example.data.LiveRankingSnapshot
 import com.example.data.UiState
 import com.example.data.ZenshinFormatters
+import com.example.ui.components.SeasonCountdownBanner
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CoralNegative
 import com.example.ui.theme.CrimsonPrimary
@@ -164,6 +165,17 @@ fun LiveRankingScreen(
                         )
                     }
                 }
+            }
+        }
+
+        if (snapshot != null && snapshot.seasonEndIso.isNotBlank()) {
+            item(key = "clan_season_countdown") {
+                SeasonCountdownBanner(
+                    seasonLabel = snapshot.seasonName,
+                    seasonEndIso = snapshot.seasonEndIso,
+                    accentColor = AmberGold,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
         }
 

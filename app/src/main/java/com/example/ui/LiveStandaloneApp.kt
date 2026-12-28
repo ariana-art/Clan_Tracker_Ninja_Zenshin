@@ -32,10 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.Leaderboard
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
@@ -97,6 +99,7 @@ import com.example.ui.components.MemberMovementRowCard
 import com.example.ui.components.RealtimeStatusStrip
 import com.example.ui.components.RivalAlertSettingsCard
 import com.example.ui.components.RivalMovementFeedCard
+import com.example.ui.screens.LeaderboardScreen
 import com.example.ui.screens.LiveClanMembersSheet
 import com.example.ui.screens.LiveRankingScreen
 import com.example.ui.theme.AmberGold
@@ -121,6 +124,7 @@ private enum class StandaloneTab(
 ) {
     DASHBOARD("Pantau", Icons.Rounded.Analytics, Icons.Outlined.Analytics, "nav_standalone_dashboard"),
     RANKING("Ranking", Icons.Rounded.EmojiEvents, Icons.Outlined.EmojiEvents, "nav_standalone_ranking"),
+    LEADERBOARD("Leader", Icons.Rounded.Leaderboard, Icons.Outlined.Leaderboard, "nav_standalone_leaderboard"),
     SETTINGS("Setelan", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_standalone_settings")
 }
 
@@ -159,6 +163,13 @@ fun LiveStandaloneZenshinApp() {
     val rivalEvents by viewModel.rivalEvents.collectAsStateWithLifecycle()
     val rivalAlertEnabled by viewModel.rivalAlertEnabled.collectAsStateWithLifecycle()
     val rivalAlertTopN by viewModel.rivalAlertTopN.collectAsStateWithLifecycle()
+    val pveLeaderboardState by viewModel.leaderboards.pveState.collectAsStateWithLifecycle()
+    val pvpLeaderboardState by viewModel.leaderboards.pvpState.collectAsStateWithLifecycle()
+    val pveEvents by viewModel.leaderboards.pveEvents.collectAsStateWithLifecycle()
+    val pvpEvents by viewModel.leaderboards.pvpEvents.collectAsStateWithLifecycle()
+    val activePvpLastSeenMs by viewModel.leaderboards.activePvpLastSeenMs.collectAsStateWithLifecycle()
+    val recentPveDeltas by viewModel.leaderboards.recentPveDeltas.collectAsStateWithLifecycle()
+    val isSyncingLeaderboards by viewModel.leaderboards.isSyncing.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(StandaloneTab.DASHBOARD) }
     var inspectingClan by remember { mutableStateOf<LiveClanEntry?>(null) }
@@ -583,6 +594,19 @@ fun LiveStandaloneZenshinApp() {
                                     inspectingClan = clan
                                     viewModel.loadClanMembersDetail(clan.clanId)
                                 }
+                            )
+                            StandaloneTab.LEADERBOARD -> LeaderboardScreen(
+                                pveState = pveLeaderboardState,
+                                pvpState = pvpLeaderboardState,
+                                pveEvents = pveEvents,
+                                pvpEvents = pvpEvents,
+                                activePvpLastSeenMs = activePvpLastSeenMs,
+                                recentPveDeltas = recentPveDeltas,
+                                activeTimeZone = activeTimeZone,
+                                isSyncing = isSyncingLeaderboards,
+                                onRefresh = { viewModel.leaderboards.refreshAll(showToast = true) },
+                                onClearPveEvents = viewModel.leaderboards::clearPveEvents,
+                                onClearPvpEvents = viewModel.leaderboards::clearPvpEvents
                             )
                             StandaloneTab.SETTINGS -> LazyColumn(
                                 contentPadding = PaddingValues(16.dp),
