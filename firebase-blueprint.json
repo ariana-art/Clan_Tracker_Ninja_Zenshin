@@ -1,0 +1,88 @@
+{
+  "entities": {
+    "ClanConfig": {
+      "title": "ClanConfig",
+      "description": "Configuration, timezone preference, and reputation targets owned by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "clanName": { "type": "string", "description": "Display name of the clan (1-50 chars)." },
+        "clanTag": { "type": "string", "description": "Short clan tag (1-12 chars)." },
+        "seasonName": { "type": "string", "description": "Current tracking season label (1-40 chars)." },
+        "hourlyTarget": { "type": "integer", "description": "Target reputation gain per hour (0-10000000)." },
+        "dailyTarget": { "type": "integer", "description": "Target reputation gain per day (0-100000000)." },
+        "rankLabel": { "type": "string", "description": "Optional current clan leaderboard rank label (0-40 chars)." },
+        "trackedClanId": { "type": "string", "description": "Optional numeric clan ID on ninjazenshin.online (0-20 chars)." },
+        "timeZoneId": { "type": "string", "enum": ["Asia/Jakarta", "Asia/Singapore"], "description": "Optional display and slot timezone preference." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["clanName", "clanTag", "seasonName", "hourlyTarget", "dailyTarget", "createdAt", "updatedAt"]
+    },
+    "HourlyLog": {
+      "title": "HourlyLog",
+      "description": "Hour-by-hour clan reputation snapshot used to track deltas, peaks, and daily trends.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "description": "Local date key yyyy-MM-dd." },
+        "hourSlot": { "type": "integer", "description": "Hour bucket from 0 to 23." },
+        "reputation": { "type": "integer", "description": "Total clan reputation recorded at this hour (0-999999999)." },
+        "delta": { "type": "integer", "description": "Reputation change relative to previous chronological snapshot." },
+        "activeMembers": { "type": "integer", "description": "Number of active clan members during this hour (0-500)." },
+        "eventTag": { "type": "string", "enum": ["NORMAL", "WAR", "BOSS", "QUEST", "RUSH"], "description": "Activity category during the hour." },
+        "note": { "type": "string", "description": "Optional operator note (0-240 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["dateKey", "hourSlot", "reputation", "delta", "activeMembers", "eventTag", "createdAt", "updatedAt"]
+    },
+    "ClanMember": {
+      "title": "ClanMember",
+      "description": "Tracked member of the clan and their reputation contribution.",
+      "type": "object",
+      "properties": {
+        "nickname": { "type": "string", "description": "In-game ninja nickname (1-40 chars)." },
+        "role": { "type": "string", "enum": ["LEADER", "OFFICER", "ELITE", "MEMBER"], "description": "Clan role." },
+        "lastReputation": { "type": "integer", "description": "Latest recorded member reputation (0-999999999)." },
+        "hourlyGain": { "type": "integer", "description": "Latest reputation gain for this member." },
+        "active": { "type": "boolean", "description": "Whether member is currently active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["nickname", "role", "lastReputation", "hourlyGain", "active", "createdAt", "updatedAt"]
+    },
+    "MemberSnapshot": {
+      "title": "MemberSnapshot",
+      "description": "Timestamped clan member snapshot for computing 5m/1h/3h/6h/12h/24h member movement.",
+      "type": "object",
+      "properties": {
+        "clanId": { "type": "string", "description": "Numeric clan ID on ninjazenshin.online (1-20 chars)." },
+        "clanName": { "type": "string", "description": "Clan display name (1-50 chars)." },
+        "capturedAtMs": { "type": "integer", "description": "Epoch milliseconds when snapshot was captured." },
+        "totalRep": { "type": "integer", "description": "Total clan reputation at snapshot time." },
+        "todayRep": { "type": "integer", "description": "Clan daily reputation at snapshot time." },
+        "members": { "type": "array", "description": "Bounded list (<= 60) of member maps {name, level, rep, todayRep, todayWins}." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["clanId", "clanName", "capturedAtMs", "totalRep", "todayRep", "members", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/clan_config/{configId}": {
+      "schema": { "$ref": "#/entities/ClanConfig" },
+      "description": "User-scoped clan configuration, timezone preference, and targets."
+    },
+    "/users/{userId}/hourly_logs/{logId}": {
+      "schema": { "$ref": "#/entities/HourlyLog" },
+      "description": "User-scoped hour-by-hour clan reputation logs."
+    },
+    "/users/{userId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ClanMember" },
+      "description": "User-scoped clan member contribution roster."
+    },
+    "/users/{userId}/member_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/MemberSnapshot" },
+      "description": "User-scoped timestamped member snapshots for multi-window delta tracking."
+    }
+  }
+}

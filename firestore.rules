@@ -1,0 +1,160 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidServerTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidClanConfig(data) {
+      return data.clanName is string && data.clanName.size() >= 1 && data.clanName.size() <= 50 &&
+             data.clanTag is string && data.clanTag.size() >= 1 && data.clanTag.size() <= 12 &&
+             data.seasonName is string && data.seasonName.size() >= 1 && data.seasonName.size() <= 40 &&
+             data.hourlyTarget is int && data.hourlyTarget >= 0 && data.hourlyTarget <= 10000000 &&
+             data.dailyTarget is int && data.dailyTarget >= 0 && data.dailyTarget <= 100000000 &&
+             (!('rankLabel' in data) || (data.rankLabel is string && data.rankLabel.size() <= 40)) &&
+             (!('trackedClanId' in data) || (data.trackedClanId is string && data.trackedClanId.size() <= 20)) &&
+             (!('timeZoneId' in data) || data.timeZoneId in ['Asia/Jakarta', 'Asia/Singapore']) &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidHourlyLog(data) {
+      return data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.hourSlot is int && data.hourSlot >= 0 && data.hourSlot <= 23 &&
+             data.reputation is int && data.reputation >= 0 && data.reputation <= 999999999 &&
+             data.delta is int && data.delta >= -999999999 && data.delta <= 999999999 &&
+             data.activeMembers is int && data.activeMembers >= 0 && data.activeMembers <= 500 &&
+             data.eventTag in ['NORMAL', 'WAR', 'BOSS', 'QUEST', 'RUSH'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidClanMember(data) {
+      return data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40 &&
+             data.role in ['LEADER', 'OFFICER', 'ELITE', 'MEMBER'] &&
+             data.lastReputation is int && data.lastReputation >= 0 && data.lastReputation <= 999999999 &&
+             data.hourlyGain is int && data.hourlyGain >= -999999999 && data.hourlyGain <= 999999999 &&
+             data.active is bool &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidMemberSnapshot(data) {
+      return data.clanId is string && data.clanId.size() >= 1 && data.clanId.size() <= 20 &&
+             data.clanName is string && data.clanName.size() >= 1 && data.clanName.size() <= 50 &&
+             data.capturedAtMs is int && data.capturedAtMs > 0 &&
+             data.totalRep is int && data.totalRep >= 0 && data.totalRep <= 999999999 &&
+             data.todayRep is int && data.todayRep >= 0 && data.todayRep <= 999999999 &&
+             data.members is list && data.members.size() <= 60 &&
+             (data.members.size() == 0 || data.members[0] is map) &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      // Subcollection: Clan configuration, timezone & targets
+      match /clan_config/{configId} {
+        allow get: if isOwner(userId) && isValidId(configId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         isValidClanConfig(incoming()) &&
+                         incoming().keys().hasAll(['clanName', 'clanTag', 'seasonName', 'hourlyTarget', 'dailyTarget', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['clanName', 'clanTag', 'seasonName', 'hourlyTarget', 'dailyTarget', 'rankLabel', 'trackedClanId', 'timeZoneId', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         isValidClanConfig(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['clanName', 'clanTag', 'seasonName', 'hourlyTarget', 'dailyTarget', 'rankLabel', 'trackedClanId', 'timeZoneId', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(configId);
+      }
+
+      // Subcollection: Hour-by-hour clan reputation logs
+      match /hourly_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         isValidHourlyLog(incoming()) &&
+                         incoming().keys().hasAll(['dateKey', 'hourSlot', 'reputation', 'delta', 'activeMembers', 'eventTag', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['dateKey', 'hourSlot', 'reputation', 'delta', 'activeMembers', 'eventTag', 'note', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         isValidHourlyLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().hourSlot == existing().hourSlot &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reputation', 'delta', 'activeMembers', 'eventTag', 'note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // Subcollection: Clan member reputation roster
+      match /members/{memberId} {
+        allow get: if isOwner(userId) && isValidId(memberId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(memberId) &&
+                         isValidClanMember(incoming()) &&
+                         incoming().keys().hasAll(['nickname', 'role', 'lastReputation', 'hourlyGain', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['nickname', 'role', 'lastReputation', 'hourlyGain', 'active', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(memberId) &&
+                         isValidClanMember(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'role', 'lastReputation', 'hourlyGain', 'active', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(memberId);
+      }
+
+      // Subcollection: Timestamped member snapshots for 5m/1h/3h/6h/12h/24h deltas
+      match /member_snapshots/{snapshotId} {
+        allow get: if isOwner(userId) && isValidId(snapshotId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(snapshotId) &&
+                         isValidMemberSnapshot(incoming()) &&
+                         incoming().keys().hasAll(['clanId', 'clanName', 'capturedAtMs', 'totalRep', 'todayRep', 'members', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['clanId', 'clanName', 'capturedAtMs', 'totalRep', 'todayRep', 'members', 'createdAt', 'updatedAt']);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(snapshotId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Zenshin Rep",
+  "description": "Aplikasi tracker pemantau reputasi Clan Ninja Zenshin setiap jam ke jam.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
